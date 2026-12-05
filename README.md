@@ -12,6 +12,12 @@
   <img src="media/demo.gif" alt="Demo GIF" width="800">
 </p>
 
+<p align="center">
+  <a href="https://works-labs.vercel.app/">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20DOWNLOAD-MAC%20%26%20WINDOWS-black?style=for-the-badge&color=FF69B4" alt="Download Mac and Windows"/>
+  </a>
+</p>
+
 ##  Disclaimer
 
 This deepfake software is designed to be a productive tool for the AI-generated media industry. It can assist artists in animating custom characters, creating engaging content, and even using models for clothing design.
@@ -30,27 +36,15 @@ By using this software, you agree to these terms and commit to using it in a man
 
 Users are expected to use this software responsibly and legally. If using a real person's face, obtain their consent and clearly label any output as a deepfake when sharing online. We are not responsible for end-user actions.
 
-## Pre-built SOUH4IL-Live-Cam 2.7.5 Ultimate!
+## Download SOUH4IL-Live-Cam
 
 <p align="center">
-  <a href="https://deeplivecam.net/index.php/quickstart">
-    <img src="https://github.com/user-attachments/assets/fa2cdf79-c933-4b93-844a-b087192261ed" width="100%" alt="Lite / Ultimate Download Banner">
+  <a href="https://works-labs.vercel.app/">
+    <img src="https://img.shields.io/badge/%E2%AC%87%EF%B8%8F%20DOWNLOAD-MAC%20%26%20WINDOWS-black?style=for-the-badge&color=FF69B4" alt="Download Mac and Windows"/>
   </a>
 </p>
 
-<p align="center">
-<a href="https://deeplivecam.net/index.php/plans/nvidia-gpu?plan_id=0&group_id=1">
-  <img src="https://github.com/user-attachments/assets/56b61811-3a1e-4672-9b50-cf7f6e8e6852" width="40" alt="Windows">
-</a>
-  &nbsp;&nbsp;&nbsp;
-<a href="https://deeplivecam.net/index.php/plans/nvidia-gpu?plan_id=0&group_id=2">
-  <img src="https://github.com/user-attachments/assets/6538e3a6-c957-431a-b586-2d6abcf534dc" width="34" alt="Mac Silicon">
-</a>
-  &nbsp;&nbsp;&nbsp;
-<a href="https://deeplivecam.net/index.php/plans/nvidia-gpu?plan_id=0&group_id=3">
-  <img src="https://github.com/user-attachments/assets/ad45142e-426c-4364-a2a9-a512670cc62c" width="40" alt="CPU">
-</a>
-</p>
+Official website and download: **[https://works-labs.vercel.app/](https://works-labs.vercel.app/)**
 
 <p align="center">
   <strong>Windows • Mac Silicon • CPU • NVIDIA • AMD</strong>
@@ -60,15 +54,7 @@ Users are expected to use this software responsibly and legally. If using a real
   Builds optimized for your hardware.
 </p>
 
-<p align="center">
-  <a href="https://deeplivecam.net/index.php/quickstart">
-    <img src="media/Download.png" width="280" alt="Download">
-  </a>
-</p>
-
-> **Ultimate** includes **30+ exclusive features**, performance optimizations, and **priority support** We only have a single official website which is https://deeplivecam.net . Please be careful on where you download other versions of this application aside from that website and this github repo.
-
-Perfect if you want the fastest setup with **zero manual installation**, pre-configured dependencies, and optimized builds for every supported platform.
+> **Perfect if you want the fastest setup with **zero manual installation**, pre-configured dependencies, and optimized builds for every supported platform.**
 
 ## TLDR; Live Deepfake in just 3 Clicks
 ![easysteps](https://github.com/user-attachments/assets/af825228-852c-411b-b787-ffd9aac72fc6)
@@ -130,7 +116,7 @@ Perfect if you want the fastest setup with **zero manual installation**, pre-con
 
 ## Installation (Manual)
 
-**Please be aware that the installation requires technical skills and is not for beginners. Consider downloading the quickstart version.**
+**Please be aware that the installation requires technical skills and is not for beginners. Consider downloading from [https://works-labs.vercel.app/](https://works-labs.vercel.app/).**
 
 <details>
 <summary>Click to see the process</summary>
@@ -407,7 +393,6 @@ Looking for a CLI mode? Using the -s/--source argument will make the run program
 ## Credits
 
 -   [ffmpeg](https://ffmpeg.org/): for making video-related operations easy
--   [Henry](https://github.com/henryruhs): One of the major contributor in this repo
 -   [deepinsight](https://github.com/deepinsight): for their [insightface](https://github.com/deepinsight/insightface) project which provided a well-made library and models. Please be reminded that the [use of the model is for non-commercial research purposes only](https://github.com/deepinsight/insightface?tab=readme-ov-file#license).
 -   [havok2-htwo](https://github.com/havok2-htwo): for sharing the code for webcam
 -   [GosuDRM](https://github.com/GosuDRM): for the open version of roop
@@ -418,7 +403,6 @@ Looking for a CLI mode? Using the -s/--source argument will make the run program
 -   [laurigates](https://github.com/laurigates): Decoupling stuffs to make everything faster!
 -   [maxwbuckley](https://github.com/maxwbuckley): For making the effort to optimize this for mac!
 -   and [all developers](https://github.com/SOUH4IL-dev/SOUH4IL-Live-Cam/graphs/contributors) behind libraries used in this project.
--   Footnote: Please be informed that the base author of the code is [s0md3v](https://github.com/s0md3v/roop)
 -   All the wonderful users who helped make this project go viral by starring the repo ❤️
 
 [![Stargazers](https://reporoster.com/stars/SOUH4IL-dev/SOUH4IL-Live-Cam)](https://github.com/SOUH4IL-dev/SOUH4IL-Live-Cam/stargazers)
