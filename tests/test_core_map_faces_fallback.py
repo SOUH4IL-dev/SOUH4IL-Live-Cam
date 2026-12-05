@@ -40,7 +40,7 @@ def _patched_core_import_stubs(calls, pipe_result=False):
             get_available_providers=lambda: ["CPUExecutionProvider"]
         ),
         "tensorflow": types.SimpleNamespace(),
-        "modules.metadata": types.SimpleNamespace(name="Deep-Live-Cam", version="test"),
+        "modules.metadata": types.SimpleNamespace(name="SOUH4IL-Live-Cam", version="test"),
         "modules.ui": types.SimpleNamespace(
             check_and_ignore_nsfw=lambda *_args, **_kwargs: False,
             update_status=lambda *_args, **_kwargs: None,

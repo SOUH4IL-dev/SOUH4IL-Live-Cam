@@ -1,11 +1,11 @@
-<h1 align="center">Deep-Live-Cam 2.1.6</h1>
+<h1 align="center">SOUH4IL-Live-Cam 2.1.6</h1>
 
 <p align="center">
   Real-time face swap and video deepfake with a single click and only a single image.
 </p>
 
 <p align="center">
-<a href="https://trendshift.io/repositories/11395" target="_blank"><img src="https://trendshift.io/api/badge/repositories/11395" alt="hacksider%2FDeep-Live-Cam | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
+<a href="https://trendshift.io/repositories/11395" target="_blank"><img src="https://trendshift.io/api/badge/repositories/11395" alt="SOUH4IL-dev%2FSOUH4IL-Live-Cam | Trendshift" style="width: 250px; height: 55px;" width="250" height="55"/></a>
 </p>
 
 <p align="center">
@@ -30,7 +30,7 @@ By using this software, you agree to these terms and commit to using it in a man
 
 Users are expected to use this software responsibly and legally. If using a real person's face, obtain their consent and clearly label any output as a deepfake when sharing online. We are not responsible for end-user actions.
 
-## Pre-built Deep-Live-Cam 2.7.5 Ultimate!
+## Pre-built SOUH4IL-Live-Cam 2.7.5 Ultimate!
 
 <p align="center">
   <a href="https://deeplivecam.net/index.php/quickstart">
@@ -117,7 +117,7 @@ Perfect if you want the fastest setup with **zero manual installation**, pre-con
 <p align="center">
   <img src="media/meme.gif" alt="show" width="450"> 
   <br>
-  <sub>Created using Many Faces feature in Deep-Live-Cam</sub>
+  <sub>Created using Many Faces feature in SOUH4IL-Live-Cam</sub>
 </p>
 
 ### Omegle
@@ -150,14 +150,14 @@ This is more likely to work on your computer but will be slower as it utilizes t
 **2. Clone the Repository**
 
 ```bash
-git clone --depth 1 https://github.com/hacksider/Deep-Live-Cam.git
-cd Deep-Live-Cam
+git clone --depth 1 https://github.com/SOUH4IL-dev/SOUH4IL-Live-Cam.git
+cd SOUH4IL-Live-Cam
 ```
 
 **3. Download the Models**
 
-1. [gfpgan-1024.onnx](https://huggingface.co/hacksider/deep-live-cam/resolve/main/gfpgan-1024.onnx)
-2. [inswapper\_128\_fp16.onnx](https://huggingface.co/hacksider/deep-live-cam/resolve/main/inswapper_128_fp16.onnx)
+1. [gfpgan-1024.onnx](https://huggingface.co/SOUH4IL-dev/deep-live-cam/resolve/main/gfpgan-1024.onnx)
+2. [inswapper\_128\_fp16.onnx](https://huggingface.co/SOUH4IL-dev/deep-live-cam/resolve/main/inswapper_128_fp16.onnx)
 
 Place these files in the "**models**" folder.
 
@@ -218,7 +218,7 @@ pip uninstall gfpgan -y
 pip install git+https://github.com/TencentARC/GFPGAN.git@master
 ```
 
-**Run:** If you don't have a GPU, you can run Deep-Live-Cam using `python run.py`. Note that initial execution will download models (~300MB).
+**Run:** If you don't have a GPU, you can run SOUH4IL-Live-Cam using `python run.py`. Note that initial execution will download models (~300MB).
 
 ### GPU Acceleration
 
@@ -361,7 +361,7 @@ python run.py --execution-provider openvino
 -   To change the face, select a new source image.
 
 ## Download all models in this huggingface link
-- [**Download models here**](https://huggingface.co/hacksider/deep-live-cam/tree/main)
+- [**Download models here**](https://huggingface.co/SOUH4IL-dev/deep-live-cam/tree/main)
 
 ## Command Line Arguments (Unmaintained)
 
@@ -392,7 +392,7 @@ Looking for a CLI mode? Using the -s/--source argument will make the run program
 
 ## Press
 
- - [**Ars Technica**](https://arstechnica.com/information-technology/2024/08/new-ai-tool-enables-real-time-face-swapping-on-webcams-raising-fraud-concerns/) - *"Deep-Live-Cam goes viral, allowing anyone to become a digital doppelganger"*
+ - [**Ars Technica**](https://arstechnica.com/information-technology/2024/08/new-ai-tool-enables-real-time-face-swapping-on-webcams-raising-fraud-concerns/) - *"SOUH4IL-Live-Cam goes viral, allowing anyone to become a digital doppelganger"*
  - [**Yahoo!**](https://www.yahoo.com/tech/ok-viral-ai-live-stream-080041056.html) - *"OK, this viral AI live stream software is truly terrifying"*
  - [**CNN Brasil**](https://www.cnnbrasil.com.br/tecnologia/ia-consegue-clonar-rostos-na-webcam-entenda-funcionamento/) - *"AI can clone faces on webcam; understand how it works"*
  - [**Bloomberg Technoz**](https://www.bloombergtechnoz.com/detail-news/71032/kenalan-dengan-teknologi-deep-live-cam-bisa-jadi-alat-menipu) - *"Get to know Deep Live Cam technology, it can be used as a tool for deception."*
@@ -417,11 +417,11 @@ Looking for a CLI mode? Using the -s/--source argument will make the run program
 -   [qitianai](https://github.com/qitianai): for multi-lingual support
 -   [laurigates](https://github.com/laurigates): Decoupling stuffs to make everything faster!
 -   [maxwbuckley](https://github.com/maxwbuckley): For making the effort to optimize this for mac!
--   and [all developers](https://github.com/hacksider/Deep-Live-Cam/graphs/contributors) behind libraries used in this project.
+-   and [all developers](https://github.com/SOUH4IL-dev/SOUH4IL-Live-Cam/graphs/contributors) behind libraries used in this project.
 -   Footnote: Please be informed that the base author of the code is [s0md3v](https://github.com/s0md3v/roop)
 -   All the wonderful users who helped make this project go viral by starring the repo ❤️
 
-[![Stargazers](https://reporoster.com/stars/hacksider/Deep-Live-Cam)](https://github.com/hacksider/Deep-Live-Cam/stargazers)
+[![Stargazers](https://reporoster.com/stars/SOUH4IL-dev/SOUH4IL-Live-Cam)](https://github.com/SOUH4IL-dev/SOUH4IL-Live-Cam/stargazers)
 
 ## Contributions
 
@@ -429,10 +429,10 @@ Looking for a CLI mode? Using the -s/--source argument will make the run program
 
 ## Stars to the Moon 🚀
 
-<a href="https://star-history.com/#hacksider/deep-live-cam&Date">
+<a href="https://star-history.com/#SOUH4IL-dev/deep-live-cam&Date">
  <picture>
-   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=hacksider/deep-live-cam&type=Date&theme=dark" />
-   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=hacksider/deep-live-cam&type=Date" />
-   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=hacksider/deep-live-cam&type=Date" />
+   <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=SOUH4IL-dev/deep-live-cam&type=Date&theme=dark" />
+   <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=SOUH4IL-dev/deep-live-cam&type=Date" />
+   <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=SOUH4IL-dev/deep-live-cam&type=Date" />
  </picture>
 </a>

@@ -1,4 +1,4 @@
-"""PySide6 UI for Deep-Live-Cam.
+"""PySide6 UI for SOUH4IL-Live-Cam.
 
 Public API kept stable for the rest of the codebase:
     init(start, destroy, lang) -> _Window

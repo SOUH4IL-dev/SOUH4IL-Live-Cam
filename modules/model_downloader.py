@@ -10,7 +10,7 @@ from tqdm import tqdm
 
 from modules.paths import MODELS_DIR
 
-HF_REPO_ID = "hacksider/deep-live-cam"
+HF_REPO_ID = "SOUH4IL-dev/deep-live-cam"
 HF_RESOLVE_BASE = f"https://huggingface.co/{HF_REPO_ID}/resolve/main/"
 
 MODEL_SIZES: Dict[str, int] = {
@@ -69,7 +69,7 @@ def _download(name: str, url: str, target: str, size: Optional[int]) -> bool:
     partial = target + ".part"
     resume_from = os.path.getsize(partial) if os.path.isfile(partial) else 0
 
-    headers = {"User-Agent": "Deep-Live-Cam"}
+    headers = {"User-Agent": "SOUH4IL-Live-Cam"}
     if resume_from:
         headers["Range"] = f"bytes={resume_from}-"
 
