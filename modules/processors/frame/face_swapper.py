@@ -30,7 +30,7 @@ NAME = "DLC.FACE-SWAPPER"
 PREVIOUS_FRAME_RESULT = None # Stores the final processed frame from the previous step
 # --- END: Added for Interpolation ---
 
-# --- Poisson blend (ported from deep-live-cam-gumroad-edition) ---
+# --- Poisson blend (ported from SOUH4IL-Live-Cam-gumroad-edition) ---
 # Root-cause fix for the "wobble": the blend mask is NOT built from the
 # independently-detected 106-pt landmarks (they jitter sub-pixel every frame
 # and seamlessClone is hyper-sensitive to its mask boundary). Instead it is

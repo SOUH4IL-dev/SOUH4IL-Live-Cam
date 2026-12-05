@@ -10,7 +10,7 @@ from tqdm import tqdm
 
 from modules.paths import MODELS_DIR
 
-HF_REPO_ID = "SOUH4IL-dev/deep-live-cam"
+HF_REPO_ID = "SOUH4IL-dev/SOUH4IL-Live-Cam"
 HF_RESOLVE_BASE = f"https://huggingface.co/{HF_REPO_ID}/resolve/main/"
 
 MODEL_SIZES: Dict[str, int] = {
