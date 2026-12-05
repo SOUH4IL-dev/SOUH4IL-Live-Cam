@@ -1,0 +1,23 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "souh4il-vision-studio"
+version = "0.5.0"
+description = "Independent professional visual-processing desktop application"
+requires-python = ">=3.12"
+dependencies = ["PySide6>=6.8,<7", "opencv-python>=4.10,<5"]
+
+[project.optional-dependencies]
+compat-engine = ["insightface==0.7.3", "onnxruntime-gpu>=1.20,<2"]
+
+[project.scripts]
+souh4il-vision-studio = "souh4il_vision_studio.app:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/souh4il_vision_studio"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
