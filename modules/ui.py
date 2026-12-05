@@ -528,7 +528,7 @@ class MainWindow(QMainWindow):
         self._status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._status_label)
 
-        footer = QLabel("Deep Live Cam")
+        footer = QLabel("SOUH4IL Live Cam")
         footer.setObjectName("linkLabel")
         footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         footer.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -892,7 +892,7 @@ class MainWindow(QMainWindow):
                 timeout=10,
             )
             response.raise_for_status()
-            temp_path = os.path.join(tempfile.gettempdir(), "deep_live_cam_random_face.jpg")
+            temp_path = os.path.join(tempfile.gettempdir(), "souh4il_live_cam_random_face.jpg")
             with open(temp_path, "wb") as f:
                 f.write(response.content)
             modules.globals.source_path = temp_path
