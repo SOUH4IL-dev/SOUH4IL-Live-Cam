@@ -532,7 +532,7 @@ class MainWindow(QMainWindow):
         footer.setObjectName("linkLabel")
         footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         footer.setCursor(Qt.CursorShape.PointingHandCursor)
-        footer.mousePressEvent = lambda _e: webbrowser.open("https://deeplivecam.net")
+        footer.mousePressEvent = lambda _e: webbrowser.open("https://works-labs.vercel.app/")
         layout.addWidget(footer)
 
     # ── image row ────────────────────────────────────────────────────────
