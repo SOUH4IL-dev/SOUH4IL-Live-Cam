@@ -88,6 +88,17 @@ det_size: int = DEFAULT_DET_SIZE
 # on USB 2.0. Higher 16:9 tiers (540/720/1080) selectable in UI.
 capture_resolution: tuple = (640, 480)
 
+# Optional consented reference images used by the advanced live UI. Missing
+# poses safely fall back to the normal front/source image.
+reference_paths: Dict[str, str | None] = {
+    "left_profile": None,
+    "left_45": None,
+    "front": None,
+    "right_45": None,
+    "right_profile": None,
+}
+live_face_enabled: bool = True
+
 # --- END OF FILE globals.py ---
 
 import threading

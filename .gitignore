@@ -8,6 +8,7 @@ __pycache__/
 *.backup
 tf_env/
 *.png
+!media/brand/*.png
 *.mp4
 *.mkv
 

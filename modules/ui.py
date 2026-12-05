@@ -31,7 +31,7 @@ from PySide6.QtCore import (
     Qt,
     Signal,
 )
-from PySide6.QtGui import QImage, QPixmap
+from PySide6.QtGui import QAction, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -45,6 +45,7 @@ from PySide6.QtWidgets import (
     QMainWindow,
     QPushButton,
     QScrollArea,
+    QSplitter,
     QSizePolicy,
     QSlider,
     QVBoxLayout,
@@ -85,8 +86,8 @@ import json
 
 # ─── constants ────────────────────────────────────────────────────────────
 
-ROOT_HEIGHT = 820
-ROOT_WIDTH = 640
+ROOT_HEIGHT = 780
+ROOT_WIDTH = 1180
 
 PREVIEW_MAX_HEIGHT = 700
 PREVIEW_MAX_WIDTH = 1200
@@ -106,16 +107,24 @@ POPUP_LIVE_SCROLL_HEIGHT = 700
 MAPPER_PREVIEW_SIZE = 100
 SOURCE_TARGET_PREVIEW_SIZE = 200
 
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+BRAND_LOGO_PATH = os.path.join(
+    PROJECT_ROOT, "media", "brand", "souh4il-dev-horizontal-dark.png"
+)
+BRAND_MARK_PATH = os.path.join(
+    PROJECT_ROOT, "media", "brand", "souh4il-dev-mark-ice.png"
+)
+
 
 # ─── modern dark stylesheet ───────────────────────────────────────────────
 
 QSS = """
-QMainWindow, QDialog { background-color: #1e1e1e; color: #e6e6e6; }
-QWidget { color: #e6e6e6; font-family: "Segoe UI", "SF Pro Display", "Helvetica Neue", Arial, sans-serif; font-size: 11pt; }
+QMainWindow, QDialog, QWidget { background-color: #0b1118; color: #e9f6ff; }
+QWidget { font-family: "Segoe UI", Arial, sans-serif; font-size: 10pt; }
 
 QGroupBox {
-    background-color: #262626;
-    border: 1px solid #333333;
+    background-color: #111b26;
+    border: 1px solid #26394b;
     border-radius: 10px;
     margin-top: 14px;
     padding-top: 18px;
@@ -125,18 +134,18 @@ QGroupBox::title {
     subcontrol-origin: margin;
     subcontrol-position: top left;
     padding: 0 8px;
-    color: #9ec5ff;
+    color: #8edcff;
 }
 
 QPushButton {
-    background-color: #2d6cdf;
-    color: white;
+    background-color: #48bde8;
+    color: #061018;
     border: none;
     border-radius: 8px;
     padding: 8px 16px;
     font-weight: 600;
 }
-QPushButton:hover  { background-color: #3a7af0; }
+QPushButton:hover  { background-color: #78d5f5; }
 QPushButton:pressed{ background-color: #1d57c2; }
 QPushButton:disabled { background-color: #444; color: #888; }
 QPushButton#secondary {
@@ -495,32 +504,71 @@ class MainWindow(QMainWindow):
         self._start_cb = start_cb
         self._destroy_cb = destroy_cb
 
-        self.setWindowTitle(
-            f"{modules.metadata.name} {modules.metadata.version} {modules.metadata.edition}"
-        )
+        self.setWindowTitle("SOUH4IL Vision Studio")
+        if os.path.isfile(BRAND_MARK_PATH):
+            self.setWindowIcon(QIcon(BRAND_MARK_PATH))
         self.setMinimumSize(ROOT_WIDTH, ROOT_HEIGHT)
         self.resize(ROOT_WIDTH, ROOT_HEIGHT)
 
-        root = QWidget()
-        self.setCentralWidget(root)
-        layout = QVBoxLayout(root)
-        layout.setContentsMargins(16, 16, 16, 16)
-        layout.setSpacing(12)
+        about_action = QAction(_("About SOUH4IL Vision Studio"), self)
+        about_action.triggered.connect(self._show_about)
+        self.menuBar().addMenu(_("Help")).addAction(about_action)
 
-        # Source/Target row
+        splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.setCentralWidget(splitter)
+
+        workspace = QWidget()
+        layout = QVBoxLayout(workspace)
+        layout.setContentsMargins(18, 14, 12, 14)
+        brand_row = QHBoxLayout()
+        brand_logo = QLabel()
+        brand_logo.setAccessibleName("SOUH4IL DEV")
+        if os.path.isfile(BRAND_LOGO_PATH):
+            logo_pixmap = QPixmap(BRAND_LOGO_PATH)
+            brand_logo.setPixmap(
+                logo_pixmap.scaledToHeight(
+                    48, Qt.TransformationMode.SmoothTransformation
+                )
+            )
+        brand_row.addWidget(brand_logo)
+        product_name = QLabel("VISION STUDIO")
+        product_name.setStyleSheet(
+            "font-size:17pt;font-weight:700;letter-spacing:2px;color:#8edcff;"
+        )
+        brand_row.addWidget(product_name)
+        brand_row.addStretch(1)
+        layout.addLayout(brand_row)
         layout.addLayout(self._build_image_row())
 
-        # Options grid
-        layout.addWidget(self._build_options_card())
-
-        # Sliders card
-        layout.addWidget(self._build_sliders_card())
-
-        # Action buttons
+        live_card = QGroupBox(_("Live Preview"))
+        live_layout = QVBoxLayout(live_card)
+        live_hint = QLabel(_(
+            "Open Live to start the resizable processed preview. "
+            "Capture resolution is independent from preview scaling."
+        ))
+        live_hint.setWordWrap(True)
+        live_hint.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        live_hint.setMinimumHeight(110)
+        live_layout.addWidget(live_hint)
+        layout.addWidget(live_card, 1)
         layout.addLayout(self._build_action_row())
 
-        # Camera selection
-        layout.addWidget(self._build_camera_card())
+        settings_scroll = QScrollArea()
+        settings_scroll.setWidgetResizable(True)
+        settings_scroll.setMinimumWidth(390)
+        settings = QWidget()
+        settings_layout = QVBoxLayout(settings)
+        settings_layout.setContentsMargins(10, 10, 14, 10)
+        settings_layout.addWidget(self._build_camera_card())
+        settings_layout.addWidget(self._build_options_card())
+        settings_layout.addWidget(self._build_sliders_card())
+        settings_layout.addWidget(self._build_advanced_card())
+        settings_layout.addStretch(1)
+        settings_scroll.setWidget(settings)
+        splitter.addWidget(workspace)
+        splitter.addWidget(settings_scroll)
+        splitter.setStretchFactor(0, 3)
+        splitter.setStretchFactor(1, 1)
 
         # Status & footer
         self._status_label = QLabel("")
@@ -528,12 +576,24 @@ class MainWindow(QMainWindow):
         self._status_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         layout.addWidget(self._status_label)
 
-        footer = QLabel("SOUH4IL Live Cam")
+        footer = QLabel("SOUH4IL Vision Studio  •  Powered by SOUH4IL DEV")
         footer.setObjectName("linkLabel")
         footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
         footer.setCursor(Qt.CursorShape.PointingHandCursor)
         footer.mousePressEvent = lambda _e: webbrowser.open("https://works-labs.vercel.app/")
         layout.addWidget(footer)
+
+    def _show_about(self) -> None:
+        from PySide6.QtWidgets import QMessageBox
+
+        QMessageBox.about(
+            self,
+            _("About SOUH4IL Vision Studio"),
+            "<b>SOUH4IL Vision Studio</b><br>Professional real-time visual "
+            "processing workspace by SOUH4IL DEV.<br><br>Open-source credits "
+            "and copyright notices remain available in README.md and LICENSE."
+            "<br><br>Use only your own or explicitly consented footage.",
+        )
 
     # ── image row ────────────────────────────────────────────────────────
 
@@ -706,7 +766,7 @@ class MainWindow(QMainWindow):
         self.btn_start.setToolTip(_("Begin processing the target image/video with selected face"))
         self.btn_start.clicked.connect(self._on_start)
 
-        self.btn_destroy = QPushButton(_("Destroy"))
+        self.btn_destroy = QPushButton(_("Exit App"))
         self.btn_destroy.setObjectName("danger")
         self.btn_destroy.setToolTip(_("Stop processing and close the application"))
         self.btn_destroy.clicked.connect(lambda: self._destroy_cb())
@@ -803,6 +863,68 @@ class MainWindow(QMainWindow):
 
         grid.setColumnStretch(1, 1)
         return card
+
+    def _build_advanced_card(self) -> QGroupBox:
+        card = QGroupBox(_("Advanced — Reference Set"))
+        layout = QGridLayout(card)
+        self._reference_labels = {}
+        names = [
+            ("front", _("Front")),
+            ("left_45", _("Left 45°")),
+            ("right_45", _("Right 45°")),
+            ("left_profile", _("Left profile")),
+            ("right_profile", _("Right profile")),
+        ]
+        for row, (key, title) in enumerate(names):
+            button = QPushButton(title)
+            button.setObjectName("secondary")
+            button.clicked.connect(
+                lambda _checked=False, k=key: self._select_reference(k)
+            )
+            state = QLabel(_("Not set"))
+            state.setStyleSheet("color:#8aa0b4")
+            layout.addWidget(button, row, 0)
+            layout.addWidget(state, row, 1)
+            self._reference_labels[key] = state
+
+        self.sw_live_face = _Switch(
+            _("Face"), True, _("Enable verified face-only live swap")
+        )
+        self.sw_live_face.toggled.connect(
+            lambda value: setattr(modules.globals, "live_face_enabled", value)
+        )
+        self.sw_live_beard = _Switch(
+            _("Beard (model required)"),
+            False,
+            _("Disabled: no verified beard segmentation model is installed"),
+        )
+        self.sw_live_hair = _Switch(
+            _("Hair (model required)"),
+            False,
+            _("Disabled: no verified hair segmentation model is installed"),
+        )
+        self.sw_live_beard.setEnabled(False)
+        self.sw_live_hair.setEnabled(False)
+        layout.addWidget(self.sw_live_face, len(names), 0, 1, 2)
+        layout.addWidget(self.sw_live_beard, len(names) + 1, 0, 1, 2)
+        layout.addWidget(self.sw_live_hair, len(names) + 2, 0, 1, 2)
+        return card
+
+    def _select_reference(self, key: str) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            _("Select consented reference"),
+            "",
+            _IMAGE_FILE_FILTER,
+        )
+        if not path:
+            return
+        modules.globals.reference_paths[key] = path
+        self._reference_labels[key].setText(os.path.basename(path))
+        if key == "front":
+            modules.globals.source_path = path
+            self.source_label.setPixmap(render_image_preview(path, (200, 200)))
+            self.source_label.setText("")
 
     def _on_resolution_change(self, idx: int) -> None:
         if 0 <= idx < len(self._resolution_options):
