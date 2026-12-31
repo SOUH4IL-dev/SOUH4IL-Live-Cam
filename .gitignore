@@ -9,6 +9,8 @@ __pycache__/
 tf_env/
 *.png
 !media/brand/*.png
+!.cleanroom-v060/assets/vision-studio-1024.png
+!.cleanroom-v060/assets/icons/vision-studio-*.png
 *.mp4
 *.mkv
 
