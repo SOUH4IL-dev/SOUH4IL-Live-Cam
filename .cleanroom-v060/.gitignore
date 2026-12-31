@@ -7,7 +7,7 @@ build/
 dist/
 *.egg-info/
 runtime/
-models/
+/models/
 *.onnx
 *.pth
 *.pt
