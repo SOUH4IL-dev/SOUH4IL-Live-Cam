@@ -90,6 +90,8 @@ class InsightFaceImageEngine:
         issues: list[str] = []
         if not self._model_path.is_file():
             issues.append(f"Model file not found: {self._model_path}")
+        elif self._model_path.suffix.lower() != ".onnx":
+            issues.append(f"Model file must be an ONNX model (.onnx): {self._model_path}")
         try:
             bootstrap_native_runtime()
             import insightface  # noqa: F401
@@ -161,9 +163,13 @@ class InsightFaceImageEngine:
 
         request.output.parent.mkdir(parents=True, exist_ok=True)
         temporary = request.output.with_name(f"{request.output.stem}.tmp{request.output.suffix}")
-        if not cv2.imwrite(str(temporary), result):
-            raise RuntimeError(f"Failed to write output image: {temporary}")
-        temporary.replace(request.output)
+        try:
+            if not cv2.imwrite(str(temporary), result):
+                raise RuntimeError(f"Failed to write output image: {temporary}")
+            temporary.replace(request.output)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
 
     def prepare_source(self, source_path: Path, detector_size: int) -> None:
         import cv2
@@ -237,39 +243,43 @@ class InsightFaceImageEngine:
             temporary = request.output.with_name(
                 f"{request.output.stem}.tmp{request.output.suffix}"
             )
-            if request.keep_audio:
-                ffmpeg = shutil.which("ffmpeg")
-                if ffmpeg is None:
-                    raise RuntimeError("FFmpeg is required to preserve video audio")
-                command = [
-                    ffmpeg,
-                    "-y",
-                    "-i",
-                    str(silent),
-                    "-i",
-                    str(request.target),
-                    "-map",
-                    "0:v:0",
-                    "-map",
-                    "1:a?",
-                    "-c:v",
-                    "copy",
-                    "-c:a",
-                    "aac",
-                    "-shortest",
-                    str(temporary),
-                ]
-                completed = subprocess.run(
-                    command,
-                    capture_output=True,
-                    text=True,
-                    timeout=300,
-                    check=False,
-                )
-                if completed.returncode != 0:
-                    raise RuntimeError(
-                        "FFmpeg audio mux failed: " + completed.stderr[-1000:]
+            try:
+                if request.keep_audio:
+                    ffmpeg = shutil.which("ffmpeg")
+                    if ffmpeg is None:
+                        raise RuntimeError("FFmpeg is required to preserve video audio")
+                    command = [
+                        ffmpeg,
+                        "-y",
+                        "-i",
+                        str(silent),
+                        "-i",
+                        str(request.target),
+                        "-map",
+                        "0:v:0",
+                        "-map",
+                        "1:a?",
+                        "-c:v",
+                        "copy",
+                        "-c:a",
+                        "aac",
+                        "-shortest",
+                        str(temporary),
+                    ]
+                    completed = subprocess.run(
+                        command,
+                        capture_output=True,
+                        text=True,
+                        timeout=300,
+                        check=False,
                     )
-            else:
-                shutil.copyfile(silent, temporary)
-            temporary.replace(request.output)
+                    if completed.returncode != 0:
+                        raise RuntimeError(
+                            "FFmpeg audio mux failed: " + completed.stderr[-1000:]
+                        )
+                else:
+                    shutil.copyfile(silent, temporary)
+                temporary.replace(request.output)
+            except Exception:
+                temporary.unlink(missing_ok=True)
+                raise

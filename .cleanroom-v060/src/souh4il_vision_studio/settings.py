@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,17 +34,27 @@ class SettingsStore:
             return UserSettings(), None
         try:
             payload = json.loads(self._path.read_text(encoding="utf-8"))
+            if not isinstance(payload, dict):
+                return UserSettings(), "Settings were invalid; safe defaults restored"
             if payload.get("schema_version") != SCHEMA_VERSION:
                 return UserSettings(), "Unsupported settings version; defaults restored"
             capture = payload["capture"]
+            if not isinstance(capture, dict):
+                return UserSettings(), "Settings were invalid; safe defaults restored"
+            engine = payload.get("engine", {})
+            if not isinstance(engine, dict):
+                return UserSettings(), "Settings were invalid; safe defaults restored"
+            model_path = engine.get("model_path")
+            if model_path is not None and not isinstance(model_path, str):
+                return UserSettings(), "Settings were invalid; safe defaults restored"
             settings = UserSettings(
                 CaptureProfile(
                     width=int(capture["width"]),
                     height=int(capture["height"]),
                     detector_size=int(capture["detector_size"]),
                 ),
-                model_path=payload.get("engine", {}).get("model_path"),
-                prefer_cuda=bool(payload.get("engine", {}).get("prefer_cuda", True)),
+                model_path=model_path or None,
+                prefer_cuda=bool(engine.get("prefer_cuda", True)),
             )
             return settings, None
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
@@ -63,9 +74,19 @@ class SettingsStore:
                 "prefer_cuda": settings.prefer_cuda,
             },
         }
-        temporary = self._path.with_suffix(".tmp")
-        temporary.write_text(
-            json.dumps(payload, indent=2, sort_keys=True),
-            encoding="utf-8",
-        )
-        os.replace(temporary, self._path)
+        temporary: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding="utf-8",
+                dir=self._path.parent,
+                suffix=".tmp",
+                delete=False,
+            ) as handle:
+                temporary = Path(handle.name)
+                handle.write(json.dumps(payload, indent=2, sort_keys=True))
+            os.replace(temporary, self._path)
+            temporary = None
+        finally:
+            if temporary is not None:
+                temporary.unlink(missing_ok=True)

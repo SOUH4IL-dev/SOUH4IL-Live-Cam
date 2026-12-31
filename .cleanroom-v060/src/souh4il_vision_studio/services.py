@@ -35,8 +35,13 @@ class OpenCVCameraCatalog:
             return []
 
         devices: list[CameraDevice] = []
+        is_windows = platform.system() == "Windows"
         for index in range(self._max_devices):
-            capture = cv2.VideoCapture(index, cv2.CAP_DSHOW)
+            capture = (
+                cv2.VideoCapture(index, cv2.CAP_DSHOW)
+                if is_windows
+                else cv2.VideoCapture(index)
+            )
             try:
                 if capture.isOpened():
                     devices.append(CameraDevice(str(index), f"Camera {index + 1}"))

@@ -144,13 +144,12 @@ class MainWindow(QMainWindow):
         self._engine_state = engine_state
         engine_state.setObjectName("muted")
         engine_layout.addWidget(engine_state)
-        for issue in self._engine.validate():
-            issue_label = QLabel(f"• {issue}")
-            issue_label.setWordWrap(True)
-            issue_label.setObjectName("muted")
-            engine_layout.addWidget(issue_label)
+        self._engine_layout = engine_layout
+        self._engine_issue_labels: list[QLabel] = []
+        self._refresh_engine_issues(self._engine.validate())
         self._prefer_cuda = QCheckBox("Prefer CUDA")
         self._prefer_cuda.setChecked(self._saved_settings.prefer_cuda)
+        self._prefer_cuda.toggled.connect(self._update_prefer_cuda)
         engine_layout.addWidget(self._prefer_cuda)
         configure_engine = QPushButton("Select face-swap model")
         configure_engine.clicked.connect(self._configure_engine)
@@ -353,15 +352,32 @@ class MainWindow(QMainWindow):
         self._set_status(message)
 
     def _render_camera_frame(self, frame) -> None:
-        rgb = frame[:, :, ::-1].copy()
-        height, width, channels = rgb.shape
-        image = QImage(
-            rgb.data,
-            width,
-            height,
-            channels * width,
-            QImage.Format.Format_RGB888,
-        ).copy()
+        if frame is None or getattr(frame, "ndim", 0) < 2:
+            self._set_status("Camera returned an unsupported frame format")
+            return
+        if frame.ndim == 2:
+            height, width = frame.shape
+            contiguous = frame.copy()
+            image = QImage(
+                contiguous.data,
+                width,
+                height,
+                width,
+                QImage.Format.Format_Grayscale8,
+            ).copy()
+        elif frame.ndim == 3 and frame.shape[2] >= 3:
+            rgb = frame[:, :, 2::-1].copy()
+            height, width, channels = rgb.shape
+            image = QImage(
+                rgb.data,
+                width,
+                height,
+                channels * width,
+                QImage.Format.Format_RGB888,
+            ).copy()
+        else:
+            self._set_status("Camera returned an unsupported frame format")
+            return
         self._live_preview.setPixmap(
             QPixmap.fromImage(image).scaled(
                 self._live_preview.size(),
@@ -377,25 +393,60 @@ class MainWindow(QMainWindow):
         path, _ = QFileDialog.getOpenFileName(
             self, "Select a consented source image", "", "Images (*.png *.jpg *.jpeg *.webp)"
         )
-        if path:
-            self._state.source_path = Path(path)
-            self._show_image(self._source[1], path)
-            self._refresh_readiness()
+        if not path:
+            return
+        if QPixmap(path).isNull():
+            self._set_status("Source rejected: unreadable image")
+            return
+        self._state.source_path = Path(path)
+        self._show_image(self._source[1], path)
+        self._refresh_readiness()
 
     def _choose_target(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Select target media",
             "",
-            "Media (*.png *.jpg *.jpeg *.webp *.mp4 *.mkv *.mov)",
+            "Media (*.png *.jpg *.jpeg *.webp *.mp4 *.mkv *.mov *.avi)",
         )
-        if path:
+        if not path:
+            return
+        if Path(path).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+            if QPixmap(path).isNull():
+                self._set_status("Target rejected: unreadable image")
+                return
             self._state.target_path = Path(path)
-            if Path(path).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-                self._show_image(self._target[1], path)
-            else:
-                self._target[1].setText(Path(path).name)
-            self._refresh_readiness()
+            self._show_image(self._target[1], path)
+        else:
+            self._state.target_path = Path(path)
+            self._target[1].setText(Path(path).name)
+        self._refresh_readiness()
+
+    def _refresh_engine_issues(self, issues: list[str]) -> None:
+        for label in self._engine_issue_labels:
+            self._engine_layout.removeWidget(label)
+            label.deleteLater()
+        self._engine_issue_labels.clear()
+        insert_index = 1
+        for issue in issues:
+            issue_label = QLabel(f"• {issue}")
+            issue_label.setWordWrap(True)
+            issue_label.setObjectName("muted")
+            self._engine_layout.insertWidget(insert_index, issue_label)
+            self._engine_issue_labels.append(issue_label)
+            insert_index += 1
+
+    def _update_prefer_cuda(self, checked: bool) -> None:
+        current_settings, _warning = self._settings_store.load()
+        self._settings_store.save(
+            UserSettings(
+                self._state.capture_profile,
+                model_path=current_settings.model_path,
+                prefer_cuda=checked,
+            )
+        )
+        if isinstance(self._engine, InsightFaceImageEngine):
+            self._set_status("CUDA preference saved; re-select the model to apply")
 
     def _configure_engine(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -409,10 +460,12 @@ class MainWindow(QMainWindow):
         candidate = InsightFaceImageEngine(Path(path), self._prefer_cuda.isChecked())
         issues = candidate.validate()
         if issues:
+            self._refresh_engine_issues(issues)
             self._set_status("Engine rejected: " + "; ".join(issues))
             return
         self._engine = candidate
         self._engine_state.setText(candidate.descriptor.display_name)
+        self._refresh_engine_issues([])
         self._settings_store.save(
             UserSettings(
                 self._state.capture_profile,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import threading
 from collections.abc import Callable
 
@@ -23,7 +24,13 @@ class CameraSession(QThread):
         frame_transform: Callable[[object], object] | None = None,
     ) -> None:
         super().__init__()
-        self._device_index = int(device_id)
+        try:
+            device_index = int(device_id)
+        except (TypeError, ValueError) as error:
+            raise ValueError(f"Invalid camera device identifier: {device_id}") from error
+        if device_index < 0:
+            raise ValueError(f"Camera device identifier must be non-negative: {device_id}")
+        self._device_index = device_index
         self._profile = profile
         self._frame_transform = frame_transform
         self._stop = threading.Event()
@@ -33,8 +40,12 @@ class CameraSession(QThread):
         return self.wait(timeout_ms)
 
     def run(self) -> None:
-        capture = cv2.VideoCapture(self._device_index, cv2.CAP_DSHOW)
-        if not capture.isOpened():
+        capture = (
+            cv2.VideoCapture(self._device_index, cv2.CAP_DSHOW)
+            if sys.platform == "win32"
+            else cv2.VideoCapture(self._device_index)
+        )
+        if not capture.isOpened() and sys.platform == "win32":
             capture.release()
             capture = cv2.VideoCapture(self._device_index)
         if not capture.isOpened():

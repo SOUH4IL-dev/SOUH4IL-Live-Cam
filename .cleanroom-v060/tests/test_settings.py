@@ -34,6 +34,30 @@ class SettingsStoreTests(unittest.TestCase):
             self.assertEqual(actual, UserSettings())
             self.assertIn("Unsupported", warning or "")
 
+    def test_invalid_root_and_section_types_restore_safe_defaults(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "settings.json"
+            cases = [
+                ["not", "a", "dict"],
+                {"schema_version": 1, "capture": "bad"},
+                {
+                    "schema_version": 1,
+                    "capture": {"width": 1280, "height": 720, "detector_size": 640},
+                    "engine": "bad",
+                },
+                {
+                    "schema_version": 1,
+                    "capture": {"width": 1280, "height": 720, "detector_size": 640},
+                    "engine": {"model_path": 12345},
+                },
+            ]
+            for payload in cases:
+                with self.subTest(payload=payload):
+                    path.write_text(json.dumps(payload), encoding="utf-8")
+                    actual, warning = SettingsStore(path).load()
+                    self.assertEqual(actual, UserSettings())
+                    self.assertIsNotNone(warning)
+
 
 if __name__ == "__main__":
     unittest.main()
