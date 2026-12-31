@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Vision-Studio">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0d1e2e"/>
+      <stop offset="55%" stop-color="#091522"/>
+      <stop offset="100%" stop-color="#060e17"/>
+    </linearGradient>
+    <linearGradient id="borderGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#67d6ff" stop-opacity="0.85"/>
+      <stop offset="50%" stop-color="#2b6b8d" stop-opacity="0.7"/>
+      <stop offset="100%" stop-color="#1c3f55" stop-opacity="0.9"/>
+    </linearGradient>
+    <linearGradient id="irisGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#8be6ff"/>
+      <stop offset="55%" stop-color="#3ab7e5"/>
+      <stop offset="100%" stop-color="#1d78a8"/>
+    </linearGradient>
+    <radialGradient id="coreGlow" cx="45%" cy="40%" r="55%">
+      <stop offset="0%" stop-color="#eaf7ff"/>
+      <stop offset="35%" stop-color="#67d6ff"/>
+      <stop offset="72%" stop-color="#154969"/>
+      <stop offset="100%" stop-color="#091826"/>
+    </radialGradient>
+    <linearGradient id="frameGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#90e8ff"/>
+      <stop offset="100%" stop-color="#2eaad8"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Rounded squircle tile with transparent outer corners -->
+  <rect x="44" y="44" width="936" height="936" rx="220" ry="220" fill="url(#bgGrad)" stroke="url(#borderGrad)" stroke-width="24"/>
+
+  <!-- Geometric corner viewfinder brackets (bold for 16x16/32x32 legibility) -->
+  <g fill="none" stroke="url(#frameGrad)" stroke-width="52" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M 220 340 L 220 250 Q 220 220 250 220 L 340 220"/>
+    <path d="M 684 220 L 774 220 Q 804 220 804 250 L 804 340"/>
+    <path d="M 804 684 L 804 774 Q 804 804 774 804 L 684 804"/>
+    <path d="M 340 804 L 250 804 Q 220 804 220 774 L 220 684"/>
+  </g>
+
+  <!-- Stylized AI-vision eye contour (clean bold silhouette) -->
+  <path d="M 192 512 C 288 334, 412 292, 512 292 C 612 292, 736 334, 832 512 C 736 690, 612 732, 512 732 C 412 732, 288 690, 192 512 Z"
+        fill="#0b1f31" stroke="url(#irisGrad)" stroke-width="44" stroke-linejoin="round"/>
+
+  <!-- Outer optical iris ring -->
+  <circle cx="512" cy="512" r="158" fill="#081421" stroke="url(#irisGrad)" stroke-width="40"/>
+
+  <!-- Glowing AI lens core -->
+  <circle cx="512" cy="512" r="88" fill="url(#coreGlow)"/>
+
+  <!-- Minimal crisp specular highlight -->
+  <circle cx="468" cy="466" r="28" fill="#eaf7ff" fill-opacity="0.95"/>
+</svg>

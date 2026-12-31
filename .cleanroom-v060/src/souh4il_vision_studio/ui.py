@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QCloseEvent, QImage, QPixmap
+from PySide6.QtGui import QCloseEvent, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
     QComboBox,
     QCheckBox,
@@ -31,6 +31,7 @@ from .settings import SettingsStore, UserSettings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BRAND_LOGO = PROJECT_ROOT / "assets" / "souh4il-dev-horizontal-dark.png"
+APP_ICON = PROJECT_ROOT / "assets" / "vision-studio.ico"
 
 
 APP_STYLE = """
@@ -67,7 +68,9 @@ class MainWindow(QMainWindow):
         self._state = WorkspaceState(capture_profile=saved_settings.capture_profile)
         self._camera_session: CameraSession | None = None
         self._processing_job: ProcessingJob | None = None
-        self.setWindowTitle("SOUH4IL Vision Studio")
+        self.setWindowTitle("Vision-Studio")
+        if APP_ICON.is_file():
+            self.setWindowIcon(QIcon(str(APP_ICON)))
         self.setMinimumSize(1180, 760)
         self._build()
         self._apply_saved_profile()

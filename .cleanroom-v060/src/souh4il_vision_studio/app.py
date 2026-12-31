@@ -16,9 +16,12 @@ from .ui import APP_STYLE, MainWindow
 
 def main() -> int:
     app = QApplication(sys.argv)
-    app.setApplicationName("SOUH4IL Vision Studio")
+    app.setApplicationName("Vision-Studio")
     app.setOrganizationName("SOUH4IL DEV")
-    icon_path = Path(__file__).resolve().parents[2] / "assets" / "souh4il-dev-mark-ice.png"
+    assets_dir = Path(__file__).resolve().parents[2] / "assets"
+    icon_path = assets_dir / "vision-studio.ico"
+    if not icon_path.is_file():
+        icon_path = assets_dir / "souh4il-dev-mark-ice.png"
     if icon_path.is_file():
         app.setWindowIcon(QIcon(str(icon_path)))
     app.setStyleSheet(APP_STYLE)
