@@ -1,14 +1,17 @@
-"""Professional desktop presentation layer."""
+"""Professional desktop presentation layer (Vision-Studio v0.6.0 — F8)."""
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import sys
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QCloseEvent, QIcon, QImage, QPixmap
 from PySide6.QtWidgets import (
-    QComboBox,
     QCheckBox,
+    QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -16,16 +19,21 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QMainWindow,
+    QProgressBar,
     QPushButton,
+    QScrollArea,
     QSplitter,
     QVBoxLayout,
     QWidget,
 )
 
-from .domain import CaptureProfile, ReferencePose, WorkspaceState
+from . import __version__
 from .camera import CameraSession
+from .domain import CaptureProfile, ReferencePose, WorkspaceState
 from .engine import InsightFaceImageEngine, ProcessingEngine, ProcessingRequest
 from .jobs import ProcessingJob
+from .model_hub_ui import ModelHubWidget
+from .models import AdapterNotFoundError, ModelRegistry, ModelRuntime
 from .services import CameraCatalog
 from .settings import SettingsStore, UserSettings
 
@@ -33,22 +41,45 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 BRAND_LOGO = PROJECT_ROOT / "assets" / "souh4il-dev-horizontal-dark.png"
 APP_ICON = PROJECT_ROOT / "assets" / "vision-studio.ico"
 
-
 APP_STYLE = """
-QMainWindow, QWidget { background:#08111b; color:#eaf7ff; font-family:'Segoe UI'; }
-QGroupBox { background:#101e2b; border:1px solid #24445a; border-radius:12px;
-            margin-top:14px; padding-top:18px; font-weight:600; }
-QGroupBox::title { color:#67d6ff; padding:0 8px; }
-QPushButton { background:#43c0e8; color:#061018; border:0; border-radius:8px;
-              padding:10px 16px; font-weight:700; }
-QPushButton:hover { background:#77dcf7; }
-QPushButton:disabled { background:#263746; color:#7790a2; }
-QPushButton#danger { background:#d84a36; color:white; }
-QComboBox { background:#182735; border:1px solid #31536a; border-radius:7px;
-            padding:8px; min-height:24px; }
-QLabel#product { color:#82e0ff; font-size:24px; font-weight:800; letter-spacing:2px; }
-QLabel#muted { color:#8da7b9; }
-QFrame#dropZone { background:#0c1722; border:2px dashed #34566c; border-radius:12px; }
+QMainWindow, QWidget { background:#08111b; color:#eaf7ff; font-family:'Segoe UI'; font-size:13px; }
+QScrollArea { border:0; background:transparent; }
+QScrollBar:vertical { background:#0b1724; width:8px; margin:0; border-radius:4px; }
+QScrollBar::handle:vertical { background:#2b4b63; min-height:24px; border-radius:4px; }
+QScrollBar::handle:vertical:hover { background:#43c0e8; }
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
+QGroupBox { background:#0f1d2a; border:1px solid #223e54; border-radius:10px;
+            margin-top:12px; padding:16px 12px 12px 12px; font-weight:600; }
+QGroupBox::title { subcontrol-origin:margin; left:12px; top:0; color:#67d6ff; padding:0 6px; font-size:12px; }
+QPushButton { background:#182735; color:#eaf7ff; border:1px solid #31536a; border-radius:8px;
+              padding:8px 14px; font-weight:600; min-height:20px; }
+QPushButton:hover { background:#21374a; border-color:#43c0e8; }
+QPushButton:focus { border:2px solid #82e0ff; }
+QPushButton:disabled { background:#15212c; color:#5e7789; border-color:#1e3140; }
+QPushButton#primary { background:#43c0e8; color:#061018; border:0; font-weight:700; }
+QPushButton#primary:hover { background:#77dcf7; }
+QPushButton#primary:disabled { background:#1e3140; color:#5e7789; }
+QPushButton#danger { background:transparent; color:#ff8b7d; border:1px solid #7d362d; }
+QPushButton#danger:hover { background:#d84a36; color:#ffffff; border-color:#d84a36; }
+QComboBox { background:#152433; border:1px solid #2f4f66; border-radius:7px;
+            padding:6px 10px; min-height:22px; color:#eaf7ff; }
+QComboBox:hover { border-color:#43c0e8; }
+QComboBox:disabled { background:#111c27; color:#5e7789; border-color:#1e3140; }
+QCheckBox { spacing:8px; color:#d7ecf8; }
+QCheckBox:disabled { color:#5e7789; }
+QLabel#product { color:#82e0ff; font-size:20px; font-weight:800; letter-spacing:1.8px; }
+QLabel#badge { background:#15293a; color:#82e0ff; border:1px solid #2b5470; border-radius:9px;
+               padding:3px 10px; font-size:11px; font-weight:600; }
+QLabel#statePill { background:#162936; color:#c8e3f4; border:1px solid #2c4c63; border-radius:9px;
+                   padding:3px 10px; font-size:11px; font-weight:600; }
+QLabel#muted { color:#8da7b9; font-size:12px; }
+QLabel#mediaMeta { color:#7f9fb3; font-size:11px; }
+QFrame#dropZone { background:#0c1722; border:1px dashed #34566c; border-radius:10px; }
+QFrame#headerBar { background:#0b1724; border:1px solid #1e374b; border-radius:10px; }
+QProgressBar { background:#132331; border:1px solid #24445a; border-radius:6px; height:10px; text-align:center; }
+QProgressBar::chunk { background:#43c0e8; border-radius:5px; }
+QTableWidget { background:#0c1722; border:1px solid #223e54; gridline-color:#1c3244; color:#eaf7ff; }
+QHeaderView::section { background:#132435; color:#67d6ff; border:0; border-bottom:1px solid #223e54; padding:6px; font-weight:600; }
 """
 
 
@@ -68,139 +99,187 @@ class MainWindow(QMainWindow):
         self._state = WorkspaceState(capture_profile=saved_settings.capture_profile)
         self._camera_session: CameraSession | None = None
         self._processing_job: ProcessingJob | None = None
+        self._last_output_path: Path | None = None
         self.setWindowTitle("Vision-Studio")
         if APP_ICON.is_file():
             self.setWindowIcon(QIcon(str(APP_ICON)))
-        self.setMinimumSize(1180, 760)
+        self.setMinimumSize(1120, 680)
         self._build()
         self._apply_saved_profile()
         self._load_cameras()
+        self._refresh_readiness()
         if settings_warning:
             self._set_status(settings_warning)
 
     def _build(self) -> None:
         splitter = QSplitter(Qt.Orientation.Horizontal)
+        splitter.setChildrenCollapsible(False)
         self.setCentralWidget(splitter)
 
+        # ---- Left / Main Studio Workspace ----
         workspace = QWidget()
         left = QVBoxLayout(workspace)
-        brand_row = QHBoxLayout()
+        left.setContentsMargins(14, 14, 10, 12)
+        left.setSpacing(10)
+
+        header = QFrame()
+        header.setObjectName("headerBar")
+        brand_row = QHBoxLayout(header)
+        brand_row.setContentsMargins(12, 8, 12, 8)
         brand = QLabel()
         if BRAND_LOGO.is_file():
             brand.setPixmap(
                 QPixmap(str(BRAND_LOGO)).scaledToHeight(
-                    48, Qt.TransformationMode.SmoothTransformation
+                    36, Qt.TransformationMode.SmoothTransformation
                 )
             )
         brand_row.addWidget(brand)
-        title = QLabel("VISION STUDIO")
+        title_col = QVBoxLayout()
+        title_col.setSpacing(0)
+        title = QLabel("VISION-STUDIO")
         title.setObjectName("product")
-        brand_row.addWidget(title)
-        brand_row.addStretch(1)
-        left.addLayout(brand_row)
-        subtitle = QLabel("CONSENT-BASED VISUAL PROCESSING WORKSPACE")
+        subtitle = QLabel("SOUH4IL-DEV  •  CONSENT-BASED VISUAL WORKSPACE")
         subtitle.setObjectName("muted")
-        left.addWidget(subtitle)
+        title_col.addWidget(title)
+        title_col.addWidget(subtitle)
+        brand_row.addLayout(title_col)
+        brand_row.addStretch(1)
+        version_badge = QLabel(f"v{__version__}")
+        version_badge.setObjectName("badge")
+        self._state_pill = QLabel("No Model")
+        self._state_pill.setObjectName("statePill")
+        brand_row.addWidget(self._state_pill)
+        brand_row.addWidget(version_badge)
+        left.addWidget(header)
 
         media_row = QHBoxLayout()
-        self._source = self._media_card("Source identity", self._choose_source)
-        self._target = self._media_card("Target media", self._choose_target)
-        media_row.addWidget(self._source[0])
-        media_row.addWidget(self._target[0])
+        media_row.setSpacing(10)
+        self._source = self._media_card(
+            "Source identity",
+            self._choose_source,
+            self._clear_source,
+            "Accepted formats: PNG, JPG, JPEG, WEBP",
+        )
+        self._target = self._media_card(
+            "Target media",
+            self._choose_target,
+            self._clear_target,
+            "Accepted: PNG, JPG, JPEG, WEBP, MP4, MKV, MOV, AVI",
+        )
+        media_row.addWidget(self._source[0], 1)
+        media_row.addWidget(self._target[0], 1)
         left.addLayout(media_row)
 
-        preview = QGroupBox("Live workspace")
+        preview = QGroupBox("Live workspace & output")
         preview_layout = QVBoxLayout(preview)
         self._live_preview = QLabel(
-            "Open the camera to preview the raw consented feed.\n"
-            "AI processing remains disabled until a verified engine is installed."
+            "Select a camera to preview the raw local feed,\n"
+            "or configure a licensed engine in Model Hub to enable processing."
         )
         self._live_preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self._live_preview.setObjectName("muted")
-        self._live_preview.setMinimumHeight(240)
-        preview_layout.addWidget(self._live_preview)
+        self._live_preview.setMinimumHeight(210)
+        preview_layout.addWidget(self._live_preview, 1)
         left.addWidget(preview, 1)
 
+        self._progress = QProgressBar()
+        self._progress.setRange(0, 0)  # indeterminate while worker runs
+        self._progress.setVisible(False)
+        left.addWidget(self._progress)
+
         actions = QHBoxLayout()
+        actions.setSpacing(8)
         self._process = QPushButton("Process media")
+        self._process.setObjectName("primary")
         self._process.setEnabled(False)
-        self._process.setToolTip("Requires valid image media and a verified processing engine")
+        self._process.setToolTip("Requires valid source media, target media, and a validated engine")
         self._process.clicked.connect(self._process_media)
+        self._open_output_btn = QPushButton("Open output folder")
+        self._open_output_btn.setEnabled(False)
+        self._open_output_btn.setToolTip("Opens the folder containing the last processed output")
+        self._open_output_btn.clicked.connect(self._open_output_folder)
         exit_button = QPushButton("Exit")
         exit_button.setObjectName("danger")
+        exit_button.setToolTip("Stops preview safely and closes Vision-Studio")
         exit_button.clicked.connect(self.close)
-        actions.addWidget(self._process)
+        actions.addWidget(self._process, 2)
+        actions.addWidget(self._open_output_btn, 1)
+        actions.addStretch(1)
         actions.addWidget(exit_button)
         left.addLayout(actions)
+
         self._status = QLabel("Ready")
         self._status.setObjectName("muted")
+        self._status.setWordWrap(True)
         left.addWidget(self._status)
 
+        # ---- Right Scrollable Control Panel (never clips on 1280x720 / 150% DPI) ----
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setMinimumWidth(336)
+        scroll.setMaximumWidth(390)
         settings = QWidget()
         right = QVBoxLayout(settings)
+        right.setContentsMargins(6, 10, 14, 12)
+        right.setSpacing(8)
         right.addWidget(self._camera_group())
         right.addWidget(self._quality_group())
+        right.addWidget(self._engine_group())
+        right.addWidget(self._options_group())
         right.addWidget(self._reference_group())
-        engine = QGroupBox("Processing engine")
-        engine_layout = QVBoxLayout(engine)
-        engine_state = QLabel(self._engine.descriptor.display_name)
-        self._engine_state = engine_state
-        engine_state.setObjectName("muted")
-        engine_layout.addWidget(engine_state)
-        self._engine_layout = engine_layout
-        self._engine_issue_labels: list[QLabel] = []
-        self._refresh_engine_issues(self._engine.validate())
-        self._prefer_cuda = QCheckBox("Prefer CUDA")
-        self._prefer_cuda.setChecked(self._saved_settings.prefer_cuda)
-        self._prefer_cuda.toggled.connect(self._update_prefer_cuda)
-        engine_layout.addWidget(self._prefer_cuda)
-        configure_engine = QPushButton("Select face-swap model")
-        configure_engine.clicked.connect(self._configure_engine)
-        engine_layout.addWidget(configure_engine)
-        self._many_faces = QCheckBox("Process every detected target face")
-        engine_layout.addWidget(self._many_faces)
-        self._keep_audio = QCheckBox("Preserve video audio with FFmpeg")
-        self._keep_audio.setChecked(True)
-        engine_layout.addWidget(self._keep_audio)
-        right.addWidget(engine)
         right.addStretch(1)
+        scroll.setWidget(settings)
 
         splitter.addWidget(workspace)
-        splitter.addWidget(settings)
+        splitter.addWidget(scroll)
         splitter.setStretchFactor(0, 3)
         splitter.setStretchFactor(1, 1)
+        splitter.setSizes([1000, 360])
 
-    def _media_card(self, title: str, callback):
+    def _media_card(self, title: str, select_cb, clear_cb, hint: str):
         frame = QFrame()
         frame.setObjectName("dropZone")
         layout = QVBoxLayout(frame)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(6)
         preview = QLabel(title)
-        preview.setMinimumSize(260, 230)
+        preview.setMinimumSize(220, 170)
         preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
         preview.setObjectName("muted")
-        button = QPushButton(f"Select {title.lower()}")
-        button.clicked.connect(callback)
-        layout.addWidget(preview)
-        layout.addWidget(button)
-        return frame, preview
+        preview.setWordWrap(True)
+        meta = QLabel(hint)
+        meta.setObjectName("mediaMeta")
+        meta.setWordWrap(True)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(6)
+        select_btn = QPushButton(f"Select {title.lower()}")
+        select_btn.setToolTip(hint)
+        select_btn.clicked.connect(select_cb)
+        clear_btn = QPushButton("Clear")
+        clear_btn.setEnabled(False)
+        clear_btn.setToolTip(f"Clear selected {title.lower()}")
+        clear_btn.clicked.connect(clear_cb)
+        btn_row.addWidget(select_btn, 1)
+        btn_row.addWidget(clear_btn)
+        layout.addWidget(preview, 1)
+        layout.addWidget(meta)
+        layout.addLayout(btn_row)
+        return frame, preview, meta, clear_btn
 
     def _camera_group(self) -> QGroupBox:
         group = QGroupBox("Camera")
         layout = QVBoxLayout(group)
+        layout.setSpacing(6)
         self._camera_combo = QComboBox()
+        self._camera_combo.setToolTip("Select an available DirectShow camera device")
         self._camera_combo.currentIndexChanged.connect(self._select_camera)
         layout.addWidget(self._camera_combo)
         self._live = QPushButton("Start camera preview")
         self._live.setEnabled(False)
-        self._live.setToolTip("Shows the raw local feed; no AI processing is applied")
+        self._live.setToolTip("Shows the raw local feed; no AI processing unless live swap is enabled")
         self._live.clicked.connect(self._toggle_camera)
         layout.addWidget(self._live)
-        self._processed_live = QCheckBox("Apply face swap to live preview")
-        self._processed_live.setEnabled(False)
-        self._processed_live.setToolTip(
-            "Requires a valid source identity and configured processing engine"
-        )
-        layout.addWidget(self._processed_live)
         return group
 
     def _quality_group(self) -> QGroupBox:
@@ -209,19 +288,74 @@ class MainWindow(QMainWindow):
         grid.addWidget(QLabel("Resolution"), 0, 0)
         self._resolution = QComboBox()
         self._resolution.addItems(["1280 × 720", "1920 × 1080"])
+        self._resolution.setToolTip("Higher resolution increases CPU/GPU memory and reduces FPS")
         self._resolution.currentIndexChanged.connect(self._update_capture_profile)
         grid.addWidget(self._resolution, 0, 1)
         grid.addWidget(QLabel("Detection"), 1, 0)
         self._detector = QComboBox()
         self._detector.addItems(["320", "640", "768", "960"])
         self._detector.setCurrentText("640")
+        self._detector.setToolTip("320 = fastest; 640 = balanced; 960 = highest detail, slowest")
         self._detector.currentIndexChanged.connect(self._update_capture_profile)
         grid.addWidget(self._detector, 1, 1)
         return group
 
+    def _engine_group(self) -> QGroupBox:
+        group = QGroupBox("Processing engine")
+        engine_layout = QVBoxLayout(group)
+        engine_layout.setSpacing(6)
+        self._engine_layout = engine_layout
+        self._engine_state = QLabel(self._engine.descriptor.display_name)
+        self._engine_state.setObjectName("muted")
+        self._engine_state.setWordWrap(True)
+        engine_layout.addWidget(self._engine_state)
+        self._engine_issue_labels: list[QLabel] = []
+        self._refresh_engine_issues(self._engine.validate())
+        self._prefer_cuda = QCheckBox("Prefer CUDA")
+        self._prefer_cuda.setChecked(self._saved_settings.prefer_cuda)
+        self._prefer_cuda.setToolTip(
+            "Saves GPU preference; re-select or re-activate the model in v0.6.0 to apply"
+        )
+        self._prefer_cuda.toggled.connect(self._update_prefer_cuda)
+        engine_layout.addWidget(self._prefer_cuda)
+        open_hub = QPushButton("Open Model Hub")
+        open_hub.setToolTip("Import, inspect license/compatibility, verify SHA-256, and activate models")
+        open_hub.clicked.connect(self._open_model_hub)
+        engine_layout.addWidget(open_hub)
+        configure_engine = QPushButton("Select face-swap model")
+        configure_engine.setToolTip("Directly select a separately licensed .onnx face-swap model")
+        configure_engine.clicked.connect(self._configure_engine)
+        engine_layout.addWidget(configure_engine)
+        return group
+
+    def _options_group(self) -> QGroupBox:
+        group = QGroupBox("Processing options")
+        layout = QVBoxLayout(group)
+        layout.setSpacing(6)
+        self._processed_live = QCheckBox("Apply face swap to live preview")
+        self._processed_live.setEnabled(False)
+        self._processed_live.setToolTip(
+            "Requires a valid source identity and a configured face-swap engine"
+        )
+        layout.addWidget(self._processed_live)
+        self._many_faces = QCheckBox("Process every detected target face")
+        self._many_faces.setToolTip("Off = largest face only; On = all detected faces in frame")
+        layout.addWidget(self._many_faces)
+        self._keep_audio = QCheckBox("Preserve video audio with FFmpeg")
+        self._keep_audio.setChecked(True)
+        self._keep_audio.setToolTip("Requires external FFmpeg installed on PATH for video outputs")
+        layout.addWidget(self._keep_audio)
+        return group
+
     def _reference_group(self) -> QGroupBox:
-        group = QGroupBox("Reference set")
-        grid = QGridLayout(group)
+        group = QGroupBox("Reference set (collection only)")
+        outer = QVBoxLayout(group)
+        outer.setSpacing(6)
+        note = QLabel("Note: Current engine uses Front / Source identity only; extra poses are stored for future multi-pose adapters.")
+        note.setObjectName("mediaMeta")
+        note.setWordWrap(True)
+        outer.addWidget(note)
+        grid = QGridLayout()
         self._reference_labels: dict[ReferencePose, QLabel] = {}
         rows = [
             (ReferencePose.FRONT, "Front"),
@@ -232,16 +366,18 @@ class MainWindow(QMainWindow):
         ]
         for row, (pose, label) in enumerate(rows):
             button = QPushButton(label)
+            button.setToolTip(
+                "Sets Front & Source identity" if pose is ReferencePose.FRONT else "Collected only (not yet consumed by engine)"
+            )
             button.clicked.connect(
-                lambda _checked=False, selected_pose=pose: self._choose_reference(
-                    selected_pose
-                )
+                lambda _checked=False, selected_pose=pose: self._choose_reference(selected_pose)
             )
             state = QLabel("Not set")
             state.setObjectName("muted")
             grid.addWidget(button, row, 0)
             grid.addWidget(state, row, 1)
             self._reference_labels[pose] = state
+        outer.addLayout(grid)
         return group
 
     def _choose_reference(self, pose: ReferencePose) -> None:
@@ -255,6 +391,7 @@ class MainWindow(QMainWindow):
             return
         pixmap = QPixmap(path)
         if pixmap.isNull():
+            self._reference_labels[pose].setText("Invalid")
             self._set_status("Reference rejected: unreadable image")
             return
         try:
@@ -262,16 +399,22 @@ class MainWindow(QMainWindow):
         except ValueError as error:
             self._set_status(str(error))
             return
-        self._reference_labels[pose].setText(Path(path).name)
         if pose is ReferencePose.FRONT:
+            self._reference_labels[pose].setText("Ready (source)")
             self._show_image(self._source[1], path)
-        self._set_status(f"{pose.value.replace('_', ' ').title()} reference ready")
+            self._source[2].setText(f"{Path(path).name} ({pixmap.width()}×{pixmap.height()})")
+            self._source[3].setEnabled(True)
+        else:
+            self._reference_labels[pose].setText("Captured")
+        self._set_status(f"{pose.value.replace('_', ' ').title()} reference updated")
+        self._refresh_readiness()
 
     def _load_cameras(self) -> None:
         devices = self._cameras.list_devices()
         if not devices:
             self._camera_combo.addItem("No camera detected", None)
             self._camera_combo.setEnabled(False)
+            self._live.setEnabled(False)
             return
         for device in devices:
             self._camera_combo.addItem(device.display_name, device.identifier)
@@ -348,7 +491,7 @@ class MainWindow(QMainWindow):
         self._live.setEnabled(self._state.selected_camera_id is not None)
         self._resolution.setEnabled(True)
         self._detector.setEnabled(True)
-        self._camera_combo.setEnabled(True)
+        self._camera_combo.setEnabled(self._camera_combo.count() > 0 and self._camera_combo.itemData(0) is not None)
         self._refresh_readiness()
 
     def _camera_failed(self, message: str) -> None:
@@ -398,11 +541,22 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
-        if QPixmap(path).isNull():
+        pixmap = QPixmap(path)
+        if pixmap.isNull():
             self._set_status("Source rejected: unreadable image")
             return
         self._state.source_path = Path(path)
         self._show_image(self._source[1], path)
+        self._source[2].setText(f"{Path(path).name} ({pixmap.width()}×{pixmap.height()})")
+        self._source[3].setEnabled(True)
+        self._refresh_readiness()
+
+    def _clear_source(self) -> None:
+        self._state.source_path = None
+        self._source[1].clear()
+        self._source[1].setText("Source identity")
+        self._source[2].setText("Accepted formats: PNG, JPG, JPEG, WEBP")
+        self._source[3].setEnabled(False)
         self._refresh_readiness()
 
     def _choose_target(self) -> None:
@@ -414,15 +568,30 @@ class MainWindow(QMainWindow):
         )
         if not path:
             return
-        if Path(path).suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
-            if QPixmap(path).isNull():
+        p = Path(path)
+        if p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+            pixmap = QPixmap(path)
+            if pixmap.isNull():
                 self._set_status("Target rejected: unreadable image")
                 return
-            self._state.target_path = Path(path)
+            self._state.target_path = p
             self._show_image(self._target[1], path)
+            self._target[2].setText(f"{p.name} ({pixmap.width()}×{pixmap.height()})")
         else:
-            self._state.target_path = Path(path)
-            self._target[1].setText(Path(path).name)
+            size_mb = p.stat().st_size / (1024 * 1024) if p.is_file() else 0.0
+            self._state.target_path = p
+            self._target[1].clear()
+            self._target[1].setText(f"Video: {p.name}")
+            self._target[2].setText(f"{p.name} ({size_mb:.1f} MB)")
+        self._target[3].setEnabled(True)
+        self._refresh_readiness()
+
+    def _clear_target(self) -> None:
+        self._state.target_path = None
+        self._target[1].clear()
+        self._target[1].setText("Target media")
+        self._target[2].setText("Accepted: PNG, JPG, JPEG, WEBP, MP4, MKV, MOV, AVI")
+        self._target[3].setEnabled(False)
         self._refresh_readiness()
 
     def _refresh_engine_issues(self, issues: list[str]) -> None:
@@ -479,6 +648,57 @@ class MainWindow(QMainWindow):
         self._set_status("Engine configured; model rights remain separate")
         self._refresh_readiness()
 
+    def _open_model_hub(self) -> None:
+        registry = ModelRegistry.for_current_user()
+        try:
+            registry.load()
+        except Exception as error:
+            self._set_status(f"Model registry could not be loaded: {error}")
+            return
+        managed_dir = registry.path.parent / "models"
+        runtime = ModelRuntime()
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Vision-Studio — Model Hub")
+        dialog.setMinimumSize(780, 480)
+        layout = QVBoxLayout(dialog)
+        hub = ModelHubWidget(registry, managed_dir, runtime=runtime, parent=dialog)
+        hub.model_activated.connect(
+            lambda manifest, model_path: self._activate_registered_model(
+                manifest, model_path, runtime
+            )
+        )
+        layout.addWidget(hub)
+        dialog.exec()
+
+    def _activate_registered_model(self, manifest, model_path: Path, runtime: ModelRuntime) -> None:
+        try:
+            activation = runtime.activate(
+                manifest, model_path, prefer_cuda=self._prefer_cuda.isChecked()
+            )
+        except AdapterNotFoundError as error:
+            self._set_status(str(error))
+            return
+        issues = activation.engine.validate()
+        if issues:
+            self._refresh_engine_issues(issues)
+            self._set_status("Engine rejected: " + "; ".join(issues))
+            return
+        self._engine = activation.engine
+        self._engine_state.setText(f"{manifest.display_name} ({activation.adapter_id})")
+        self._refresh_engine_issues([])
+        self._settings_store.save(
+            UserSettings(
+                self._state.capture_profile,
+                model_path=str(model_path),
+                prefer_cuda=self._prefer_cuda.isChecked(),
+            )
+        )
+        msg = f"Model activated: {manifest.display_name}"
+        if activation.fallback_warning:
+            msg = f"{msg} — {activation.fallback_warning}"
+        self._set_status(msg)
+        self._refresh_readiness()
+
     def _process_media(self) -> None:
         if not self._state.file_processing_ready:
             self._set_status("Select valid source and target files")
@@ -511,20 +731,37 @@ class MainWindow(QMainWindow):
         self._processing_job.failed.connect(self._processing_failed)
         self._processing_job.finished.connect(self._processing_finished)
         self._process.setEnabled(False)
+        self._progress.setVisible(True)
+        self._state_pill.setText("Processing")
         self._set_status("Processing video..." if is_video else "Processing image...")
         self._processing_job.start()
 
     def _processing_succeeded(self, output: str) -> None:
+        self._last_output_path = Path(output)
+        self._open_output_btn.setEnabled(self._last_output_path.parent.is_dir())
+        self._state_pill.setText("Completed")
         self._set_status(f"Media saved: {output}")
 
     def _processing_failed(self, error: str) -> None:
+        self._state_pill.setText("Failed")
         self._set_status(f"Processing failed: {error}")
 
     def _processing_finished(self) -> None:
         if self._processing_job is not None:
             self._processing_job.deleteLater()
         self._processing_job = None
+        self._progress.setVisible(False)
         self._refresh_readiness()
+
+    def _open_output_folder(self) -> None:
+        if self._last_output_path is None or not self._last_output_path.parent.is_dir():
+            self._set_status("No output folder available yet")
+            return
+        folder = str(self._last_output_path.parent)
+        if sys.platform == "win32":
+            os.startfile(folder)  # type: ignore[attr-defined]
+        else:
+            self._set_status(f"Output folder: {folder}")
 
     @staticmethod
     def _show_image(label: QLabel, path: str) -> None:
@@ -534,8 +771,8 @@ class MainWindow(QMainWindow):
             return
         label.setPixmap(
             pixmap.scaled(
-                260,
-                230,
+                220,
+                170,
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
@@ -573,12 +810,13 @@ class MainWindow(QMainWindow):
             and self._state.target_path.suffix.lower()
             in {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mkv", ".mov", ".avi"}
         )
-        self._process.setEnabled(
+        ready = (
             self._state.file_processing_ready
             and supported_target
             and engine_ready
             and self._processing_job is None
         )
+        self._process.setEnabled(ready)
         live_ready = bool(
             self._camera_session is None
             and self._state.source_path
@@ -586,6 +824,13 @@ class MainWindow(QMainWindow):
             and isinstance(self._engine, InsightFaceImageEngine)
         )
         self._processed_live.setEnabled(live_ready)
+        if self._processing_job is None:
+            if not engine_ready:
+                self._state_pill.setText("No Model")
+            elif ready:
+                self._state_pill.setText("Ready")
+            else:
+                self._state_pill.setText("Model Ready")
 
     def closeEvent(self, event: QCloseEvent) -> None:
         if self._processing_job is not None and self._processing_job.isRunning():
