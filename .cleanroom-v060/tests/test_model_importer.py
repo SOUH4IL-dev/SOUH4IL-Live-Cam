@@ -187,7 +187,8 @@ class PhaseF30Tests(unittest.TestCase):
         )
         c_gfp = analyzer.analyze(validator.validate(gfp))
         self.assertEqual(c_gfp.task, ModelTask.FACE_ENHANCE)
-        self.assertFalse(c_gfp.adapter_available)
+        self.assertTrue(c_gfp.adapter_available)
+        self.assertEqual(c_gfp.adapter_id, "onnx-face-restore-v1")
 
         # GPEN-like 256 -> 256
         g256 = _write_synthetic_onnx(
@@ -195,7 +196,8 @@ class PhaseF30Tests(unittest.TestCase):
         )
         c_256 = analyzer.analyze(validator.validate(g256))
         self.assertEqual(c_256.task, ModelTask.FACE_RESTORE)
-        self.assertFalse(c_256.adapter_available)
+        self.assertTrue(c_256.adapter_available)
+        self.assertEqual(c_256.adapter_id, "onnx-face-restore-v1")
 
         # Commercial eligibility strictly requires APPROVED + commercial_use_allowed + evidence
         self.assertFalse(is_commercial_eligible(ModelLicenseMetadata(status=LicenseStatus.UNKNOWN)))

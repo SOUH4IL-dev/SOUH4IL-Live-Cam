@@ -69,10 +69,13 @@ class ModelCompatibilityAnalyzer:
                 format_valid=True,
                 metadata_valid=True,
                 task=ModelTask.FACE_ENHANCE,
-                adapter_available=False,
-                adapter_id=None,
+                adapter_available=True,
+                adapter_id="onnx-face-restore-v1",
                 runtime_compatibility_verified=False,
-                notes="Matches 512->1024 face-enhancement signature; requires FaceRestoreAdapter",
+                notes=(
+                    "Matches 512->1024 face-enhancement signature (INTERNAL TESTING ONLY); "
+                    "supported by FaceRestoreAdapter"
+                ),
             )
 
         # Face-restore 512 signature (e.g. GPEN-BFR-512.onnx): [1,3,512,512] -> [1,3,512,512]
@@ -85,10 +88,13 @@ class ModelCompatibilityAnalyzer:
                 format_valid=True,
                 metadata_valid=True,
                 task=ModelTask.FACE_RESTORE,
-                adapter_available=False,
-                adapter_id=None,
+                adapter_available=True,
+                adapter_id="onnx-face-restore-v1",
                 runtime_compatibility_verified=False,
-                notes="Matches 512->512 face-restoration signature; requires FaceRestoreAdapter",
+                notes=(
+                    "Matches 512->512 face-restoration signature (INTERNAL TESTING ONLY); "
+                    "supported by FaceRestoreAdapter"
+                ),
             )
 
         # Face-restore 256 signature (e.g. GPEN-BFR-256.onnx): primary input [1,3,256,256] -> [1,3,256,256]
@@ -101,10 +107,13 @@ class ModelCompatibilityAnalyzer:
                 format_valid=True,
                 metadata_valid=True,
                 task=ModelTask.FACE_RESTORE,
-                adapter_available=False,
-                adapter_id=None,
+                adapter_available=True,
+                adapter_id="onnx-face-restore-v1",
                 runtime_compatibility_verified=False,
-                notes="Matches 256->256 face-restoration signature; requires FaceRestoreAdapter",
+                notes=(
+                    "Matches 256->256 face-restoration signature (INTERNAL TESTING ONLY); "
+                    "supported by FaceRestoreAdapter"
+                ),
             )
 
         return CompatibilityReport(

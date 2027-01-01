@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Protocol
 
 from ..engine import InsightFaceImageEngine, ProcessingEngine
+from ..restore_engine import OnnxFaceRestoreEngine
 from ..runtime import bootstrap_native_runtime
 from .manifest import ModelManifest, ModelTask
 
@@ -49,6 +50,32 @@ class FaceSwapAdapter:
         return InsightFaceImageEngine(model_path, prefer_cuda=prefer_cuda)
 
 
+class FaceRestoreAdapter:
+    """Wraps OnnxFaceRestoreEngine for GFPGAN-1024 and GPEN-BFR-512/256 (INTERNAL TESTING)."""
+
+    adapter_id = "onnx-face-restore-v1"
+    supported_tasks = (ModelTask.FACE_ENHANCE, ModelTask.FACE_RESTORE)
+
+    def can_handle(self, manifest: ModelManifest) -> bool:
+        if not manifest.enabled or manifest.task not in self.supported_tasks:
+            return False
+        input_shapes = {spec.shape for spec in manifest.inputs}
+        output_shapes = [spec.shape for spec in manifest.outputs]
+        if manifest.task is ModelTask.FACE_ENHANCE:
+            return (
+                len(manifest.inputs) == 1
+                and manifest.inputs[0].shape == (1, 3, 512, 512)
+                and output_shapes == [(1, 3, 1024, 1024)]
+            )
+        # FACE_RESTORE: 512->512 or 256->256 (opset-10 may expose extra initializer inputs)
+        if len(manifest.inputs) == 1 and manifest.inputs[0].shape == (1, 3, 512, 512):
+            return output_shapes == [(1, 3, 512, 512)]
+        return (1, 3, 256, 256) in input_shapes and output_shapes == [(1, 3, 256, 256)]
+
+    def create_engine(self, model_path: Path, prefer_cuda: bool) -> ProcessingEngine:
+        return OnnxFaceRestoreEngine(model_path, prefer_cuda=prefer_cuda)
+
+
 @dataclass(frozen=True, slots=True)
 class RuntimeActivation:
     engine: ProcessingEngine
@@ -62,7 +89,9 @@ class ModelRuntime:
 
     def __init__(self, adapters: tuple[ModelAdapter, ...] | None = None) -> None:
         self._adapters: tuple[ModelAdapter, ...] = (
-            adapters if adapters is not None else (FaceSwapAdapter(),)
+            adapters
+            if adapters is not None
+            else (FaceSwapAdapter(), FaceRestoreAdapter())
         )
 
     @property

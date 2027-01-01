@@ -90,19 +90,34 @@ class PhaseF4F5Tests(unittest.TestCase):
             reg = ModelRegistry(root / "reg.json")
             reg.register(_swap_manifest())
             reg.register(_restore_manifest())
+            unknown = ModelManifest(
+                model_id="aaa-unknown",
+                display_name="Unknown Task",
+                task=ModelTask.UNKNOWN,
+                filename="unknown.onnx",
+                sha256="3" * 64,
+                file_size=512,
+                inputs=(TensorSpec("x", (1, 10), "float32"),),
+                outputs=(TensorSpec("y", (1, 10), "float32"),),
+                source=ModelSource.USER_IMPORTED,
+                license=ModelLicenseMetadata(status=LicenseStatus.UNKNOWN),
+            )
+            reg.register(unknown)
             reg.save()
             hub = ModelHubWidget(reg, root / "managed")
-            self.assertEqual(hub._table.rowCount(), 2)
+            self.assertEqual(hub._table.rowCount(), 3)
 
-            # Sorted by model_id: restore-512 (row 0), swap-1 (row 1)
+            # Sorted by model_id: aaa-unknown (row 0), restore-512 (row 1), swap-1 (row 2)
             self.assertEqual(hub._table.item(0, 4).text(), "UNKNOWN")
             self.assertEqual(hub._table.item(0, 5).text(), "Adapter Required")
-            self.assertEqual(hub._table.item(1, 4).text(), "NON_COMMERCIAL")
-            self.assertEqual(hub._table.item(1, 5).text(), "insightface-image-v1")
+            self.assertEqual(hub._table.item(1, 4).text(), "UNKNOWN")
+            self.assertEqual(hub._table.item(1, 5).text(), "onnx-face-restore-v1")
+            self.assertEqual(hub._table.item(2, 4).text(), "NON_COMMERCIAL")
+            self.assertEqual(hub._table.item(2, 5).text(), "insightface-image-v1")
 
             captured: list[str] = []
             hub.model_activated.connect(lambda m, _p: captured.append(m.model_id))
-            hub._table.selectRow(1)
+            hub._table.selectRow(2)
             # Missing file must be rejected before activation
             hub._activate_selected()
             self.assertEqual(captured, [])
@@ -139,8 +154,8 @@ class PhaseF4F5Tests(unittest.TestCase):
             )
             reg.register(good_manifest)
             hub.refresh()
-            # Sorted: restore-512 (0), swap-1 (1), swap-good (2)
-            hub._table.selectRow(2)
+            # Sorted: aaa-unknown (0), restore-512 (1), swap-1 (2), swap-good (3)
+            hub._table.selectRow(3)
             hub._activate_selected()
             self.assertEqual(captured, ["swap-good"])
             hub.close()

@@ -34,6 +34,7 @@ from .engine import InsightFaceImageEngine, ProcessingEngine, ProcessingRequest
 from .jobs import ProcessingJob
 from .model_hub_ui import ModelHubWidget
 from .models import AdapterNotFoundError, ModelRegistry, ModelRuntime
+from .restore_engine import ChainedEnhanceEngine, OnnxFaceRestoreEngine
 from .services import CameraCatalog
 from .settings import SettingsStore, UserSettings
 
@@ -93,6 +94,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self._cameras = cameras
         self._engine = engine
+        self._enhance_engine: OnnxFaceRestoreEngine | None = None
         self._settings_store = settings_store
         saved_settings, settings_warning = settings_store.load()
         self._saved_settings = saved_settings
@@ -326,6 +328,24 @@ class MainWindow(QMainWindow):
         configure_engine.setToolTip("Directly select a separately licensed .onnx face-swap model")
         configure_engine.clicked.connect(self._configure_engine)
         engine_layout.addWidget(configure_engine)
+        self._enhance_state = QLabel("Enhancer: None (INTERNAL TESTING ONLY)")
+        self._enhance_state.setObjectName("mediaMeta")
+        self._enhance_state.setWordWrap(True)
+        engine_layout.addWidget(self._enhance_state)
+        enh_row = QHBoxLayout()
+        enh_row.setSpacing(6)
+        configure_enhance = QPushButton("Select enhance model")
+        configure_enhance.setToolTip(
+            "Optional GFPGAN-1024 or GPEN-BFR-512/256 .onnx model (INTERNAL TESTING ONLY)"
+        )
+        configure_enhance.clicked.connect(self._configure_enhance_engine)
+        self._clear_enhance_btn = QPushButton("Clear")
+        self._clear_enhance_btn.setEnabled(False)
+        self._clear_enhance_btn.setToolTip("Clear optional face-enhancement model")
+        self._clear_enhance_btn.clicked.connect(self._clear_enhance_engine)
+        enh_row.addWidget(configure_enhance, 1)
+        enh_row.addWidget(self._clear_enhance_btn)
+        engine_layout.addLayout(enh_row)
         return group
 
     def _options_group(self) -> QGroupBox:
@@ -648,6 +668,35 @@ class MainWindow(QMainWindow):
         self._set_status("Engine configured; model rights remain separate")
         self._refresh_readiness()
 
+    def _configure_enhance_engine(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select face-enhance/restore model (INTERNAL TESTING ONLY)",
+            "",
+            "ONNX models (*.onnx)",
+        )
+        if not path:
+            return
+        candidate = OnnxFaceRestoreEngine(Path(path), self._prefer_cuda.isChecked())
+        issues = candidate.validate()
+        if issues:
+            self._set_status("Enhancer rejected: " + "; ".join(issues))
+            return
+        self._enhance_engine = candidate
+        self._enhance_state.setText(f"Enhancer: {Path(path).name} (INTERNAL TESTING)")
+        self._clear_enhance_btn.setEnabled(True)
+        self._set_status(
+            f"Face enhancer configured: {Path(path).name} (INTERNAL TESTING ONLY; non-commercial/unverified)"
+        )
+
+    def _clear_enhance_engine(self) -> None:
+        if self._enhance_engine is not None:
+            self._enhance_engine.release()
+        self._enhance_engine = None
+        self._enhance_state.setText("Enhancer: None (INTERNAL TESTING ONLY)")
+        self._clear_enhance_btn.setEnabled(False)
+        self._set_status("Optional face enhancer cleared")
+
     def _open_model_hub(self) -> None:
         registry = ModelRegistry.for_current_user()
         try:
@@ -726,7 +775,14 @@ class MainWindow(QMainWindow):
             many_faces=self._many_faces.isChecked(),
             keep_audio=self._keep_audio.isChecked(),
         )
-        self._processing_job = ProcessingJob(self._engine, request)
+        active_engine: ProcessingEngine = self._engine
+        if (
+            not is_video
+            and self._enhance_engine is not None
+            and not isinstance(self._engine, OnnxFaceRestoreEngine)
+        ):
+            active_engine = ChainedEnhanceEngine(self._engine, self._enhance_engine)
+        self._processing_job = ProcessingJob(active_engine, request)
         self._processing_job.succeeded.connect(self._processing_succeeded)
         self._processing_job.failed.connect(self._processing_failed)
         self._processing_job.finished.connect(self._processing_finished)

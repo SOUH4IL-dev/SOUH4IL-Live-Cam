@@ -2,6 +2,7 @@
 
 from .adapters import (
     AdapterNotFoundError,
+    FaceRestoreAdapter,
     FaceSwapAdapter,
     ModelAdapter,
     ModelRuntime,
@@ -49,6 +50,7 @@ __all__ = [
     "CompatibilityReport",
     "DEFAULT_MAX_MODEL_BYTES",
     "DuplicateModelError",
+    "FaceRestoreAdapter",
     "FaceSwapAdapter",
     "ImportErrorCode",
     "ImportRequest",
