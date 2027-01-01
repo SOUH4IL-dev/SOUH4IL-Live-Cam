@@ -20,18 +20,24 @@ from PySide6.QtWidgets import (
 )
 
 from .models import (
+    DuplicateModelError,
     ImportRequest,
     LicenseStatus,
+    ModelCompatibilityAnalyzer,
     ModelImportError,
     ModelImporter,
+    ModelLicenseMetadata,
     ModelManifest,
     ModelRegistry,
     ModelRuntime,
+    ModelSource,
+    ModelValidator,
     compute_sha256,
     is_commercial_eligible,
 )
 
 _ID_SANITIZE_RE = re.compile(r"[^a-z0-9._-]+")
+_KNOWN_NON_COMMERCIAL_STEMS = ("inswapper", "gpen")
 
 
 class _ModelImportWorker(QThread):
@@ -65,15 +71,18 @@ class ModelHubWidget(QWidget):
         registry: ModelRegistry,
         managed_dir: Path,
         runtime: ModelRuntime | None = None,
+        extra_model_dirs: tuple[Path, ...] = (),
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
         self._registry = registry
         self._managed_dir = managed_dir
         self._runtime = runtime or ModelRuntime()
+        self._extra_model_dirs = extra_model_dirs
         self._importer = ModelImporter(managed_dir, registry)
         self._import_worker: _ModelImportWorker | None = None
         self._build()
+        self._discover_extra_models()
         self.refresh()
 
     def _build(self) -> None:
@@ -206,6 +215,84 @@ class ModelHubWidget(QWidget):
         self._import_worker = None
         self._import_btn.setEnabled(True)
 
+    def _discover_extra_models(self) -> None:
+        """Read-only discovery of existing local .onnx models (e.g. Live-Cam/models)."""
+        if not self._extra_model_dirs:
+            return
+        existing = self._registry.list_models()
+        existing_keys = {(m.filename.lower(), m.file_size) for m in existing}
+        existing_ids = {m.model_id for m in existing}
+        validator = ModelValidator()
+        analyzer = ModelCompatibilityAnalyzer()
+        added = 0
+        for folder in self._extra_model_dirs:
+            if not folder.is_dir():
+                continue
+            for model_file in sorted(folder.glob("*.onnx")):
+                if model_file.is_symlink() or not model_file.is_file():
+                    continue
+                try:
+                    size = model_file.stat().st_size
+                except OSError:
+                    continue
+                if (model_file.name.lower(), size) in existing_keys:
+                    continue
+                report = validator.validate(model_file)
+                if not report.format_valid or not report.metadata_valid or report.metadata is None:
+                    continue
+                compat = analyzer.analyze(report)
+                raw_id = _ID_SANITIZE_RE.sub("-", model_file.stem.lower()).strip("-") or "local-model"
+                model_id = raw_id[:128] if len(raw_id) >= 2 else f"{raw_id}-model"
+                if model_id in existing_ids:
+                    model_id = f"{model_id[:118]}-local"
+                stem_lower = model_file.stem.lower()
+                lic_status = (
+                    LicenseStatus.NON_COMMERCIAL
+                    if any(k in stem_lower for k in _KNOWN_NON_COMMERCIAL_STEMS)
+                    else LicenseStatus.UNKNOWN
+                )
+                manifest = ModelManifest(
+                    model_id=model_id,
+                    display_name=model_file.stem,
+                    task=compat.task,
+                    filename=model_file.name,
+                    sha256=report.sha256,
+                    file_size=report.file_size,
+                    inputs=report.metadata.inputs,
+                    outputs=report.metadata.outputs,
+                    opset_version=report.metadata.opset_version,
+                    compatibility_notes=compat.notes,
+                    source=ModelSource.ORIGINAL_PRESERVED,
+                    license=ModelLicenseMetadata(
+                        status=lic_status,
+                        notes="Auto-discovered local model (INTERNAL_TESTING_ONLY)",
+                    ),
+                    extra={
+                        "external_path": str(model_file.resolve()),
+                        "internal_testing_only": True,
+                    },
+                )
+                try:
+                    self._registry.register(manifest)
+                    existing_keys.add((model_file.name.lower(), size))
+                    existing_ids.add(model_id)
+                    added += 1
+                except DuplicateModelError:
+                    continue
+        if added:
+            self._registry.save()
+
+    def _resolve_model_path(self, manifest: ModelManifest) -> Path | None:
+        managed_path = self._managed_dir / manifest.filename
+        if managed_path.is_file():
+            return managed_path
+        external = manifest.extra.get("external_path")
+        if isinstance(external, str) and external.strip():
+            ext_path = Path(external)
+            if ext_path.is_file() and ext_path.suffix.lower() == ".onnx":
+                return ext_path
+        return None
+
     def _activate_selected(self) -> None:
         manifest = self._selected_manifest()
         if manifest is None:
@@ -217,10 +304,10 @@ class ModelHubWidget(QWidget):
                 f"Cannot activate '{manifest.display_name}': no compatible adapter available"
             )
             return
-        model_path = self._managed_dir / manifest.filename
-        if not model_path.is_file():
+        model_path = self._resolve_model_path(manifest)
+        if model_path is None:
             self._status.setText(
-                f"Cannot activate '{manifest.display_name}': file missing from managed storage"
+                f"Cannot activate '{manifest.display_name}': file missing from managed or linked storage"
             )
             return
         try:

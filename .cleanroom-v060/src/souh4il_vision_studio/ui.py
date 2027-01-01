@@ -7,7 +7,7 @@ from pathlib import Path
 import sys
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QCloseEvent, QIcon, QImage, QPixmap
+from PySide6.QtGui import QCloseEvent, QColor, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSlider,
     QSplitter,
     QVBoxLayout,
     QWidget,
@@ -30,15 +31,37 @@ from PySide6.QtWidgets import (
 from . import __version__
 from .camera import CameraSession
 from .domain import CaptureProfile, ReferencePose, WorkspaceState
-from .engine import InsightFaceImageEngine, ProcessingEngine, ProcessingRequest
+from .engine import InsightFaceImageEngine, NoEngine, ProcessingEngine, ProcessingRequest
 from .jobs import ProcessingJob
+from .logging_utils import get_logger
+from .mask_editor import MaskEditorDialog
 from .model_hub_ui import ModelHubWidget
-from .models import AdapterNotFoundError, ModelRegistry, ModelRuntime
-from .restore_engine import ChainedEnhanceEngine, OnnxFaceRestoreEngine
+from .models import (
+    AdapterNotFoundError,
+    ModelCompatibilityAnalyzer,
+    ModelRegistry,
+    ModelRuntime,
+    ModelTask,
+    ModelValidator,
+)
+from .refinement import (
+    REFINEMENT_PRESETS,
+    RefinedProcessingEngine,
+    RefinementSettings,
+    inspect_mask,
+)
+from .restore_engine import (
+    ChainedEnhanceEngine,
+    OnnxFaceRestoreEngine,
+    ProcessingMode,
+    resolve_processing_mode,
+)
 from .services import CameraCatalog
 from .settings import SettingsStore, UserSettings
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_MODELS_DIR = PROJECT_ROOT.parent / "models"
+DEEP_LIVE_CAM_MODELS_DIR = Path.home() / "Desktop" / "Deep-Live-Cam" / "models"
 BRAND_LOGO = PROJECT_ROOT / "assets" / "souh4il-dev-horizontal-dark.png"
 APP_ICON = PROJECT_ROOT / "assets" / "vision-studio.ico"
 
@@ -90,11 +113,12 @@ class MainWindow(QMainWindow):
         cameras: CameraCatalog,
         engine: ProcessingEngine,
         settings_store: SettingsStore,
+        enhance_engine: OnnxFaceRestoreEngine | None = None,
     ) -> None:
         super().__init__()
         self._cameras = cameras
         self._engine = engine
-        self._enhance_engine: OnnxFaceRestoreEngine | None = None
+        self._enhance_engine: OnnxFaceRestoreEngine | None = enhance_engine
         self._settings_store = settings_store
         saved_settings, settings_warning = settings_store.load()
         self._saved_settings = saved_settings
@@ -102,6 +126,12 @@ class MainWindow(QMainWindow):
         self._camera_session: CameraSession | None = None
         self._processing_job: ProcessingJob | None = None
         self._last_output_path: Path | None = None
+        self._suppress_selector_events = False
+        self._manual_mouth_mask = None
+        self._mask_feather_px: int = 12
+        self._mask_inverted: bool = False
+        self._before_pixmap: QPixmap | None = None
+        self._after_pixmap: QPixmap | None = None
         self.setWindowTitle("Vision-Studio")
         if APP_ICON.is_file():
             self.setWindowIcon(QIcon(str(APP_ICON)))
@@ -109,6 +139,7 @@ class MainWindow(QMainWindow):
         self._build()
         self._apply_saved_profile()
         self._load_cameras()
+        self._refresh_model_selectors()
         self._refresh_readiness()
         if settings_warning:
             self._set_status(settings_warning)
@@ -182,12 +213,32 @@ class MainWindow(QMainWindow):
         self._live_preview.setObjectName("muted")
         self._live_preview.setMinimumHeight(210)
         preview_layout.addWidget(self._live_preview, 1)
+        cmp_row = QHBoxLayout()
+        cmp_row.setSpacing(6)
+        cmp_row.addWidget(QLabel("Compare"))
+        self._compare_combo = QComboBox()
+        self._compare_combo.addItems(["After", "Before", "Split"])
+        self._compare_combo.setEnabled(False)
+        self._compare_combo.currentIndexChanged.connect(self._render_comparison_preview)
+        cmp_row.addWidget(self._compare_combo)
+        self._compare_slider = QSlider(Qt.Orientation.Horizontal)
+        self._compare_slider.setRange(0, 100)
+        self._compare_slider.setValue(50)
+        self._compare_slider.setEnabled(False)
+        self._compare_slider.valueChanged.connect(self._render_comparison_preview)
+        cmp_row.addWidget(self._compare_slider, 1)
+        preview_layout.addLayout(cmp_row)
         left.addWidget(preview, 1)
 
         self._progress = QProgressBar()
         self._progress.setRange(0, 0)  # indeterminate while worker runs
         self._progress.setVisible(False)
         left.addWidget(self._progress)
+
+        self._mode_label = QLabel("Mode: None — No processing model selected")
+        self._mode_label.setObjectName("badge")
+        self._mode_label.setWordWrap(True)
+        left.addWidget(self._mode_label)
 
         actions = QHBoxLayout()
         actions.setSpacing(8)
@@ -228,6 +279,7 @@ class MainWindow(QMainWindow):
         right.addWidget(self._camera_group())
         right.addWidget(self._quality_group())
         right.addWidget(self._engine_group())
+        right.addWidget(self._refinement_group())
         right.addWidget(self._options_group())
         right.addWidget(self._reference_group())
         right.addStretch(1)
@@ -303,50 +355,255 @@ class MainWindow(QMainWindow):
         return group
 
     def _engine_group(self) -> QGroupBox:
-        group = QGroupBox("Processing engine")
+        group = QGroupBox("AI Models (Independent)")
         engine_layout = QVBoxLayout(group)
         engine_layout.setSpacing(6)
         self._engine_layout = engine_layout
+
+        # --- Face Swap Model (independent) ---
+        swap_title = QLabel("Face Swap Model")
+        swap_title.setStyleSheet("color:#67d6ff; font-weight:700;")
+        engine_layout.addWidget(swap_title)
+        self._swap_combo = QComboBox()
+        self._swap_combo.setToolTip(
+            "Select a compatible Face Swap model or None to disable Face Swap completely"
+        )
+        self._swap_combo.currentIndexChanged.connect(self._on_swap_combo_changed)
+        engine_layout.addWidget(self._swap_combo)
         self._engine_state = QLabel(self._engine.descriptor.display_name)
         self._engine_state.setObjectName("muted")
         self._engine_state.setWordWrap(True)
         engine_layout.addWidget(self._engine_state)
         self._engine_issue_labels: list[QLabel] = []
         self._refresh_engine_issues(self._engine.validate())
-        self._prefer_cuda = QCheckBox("Prefer CUDA")
-        self._prefer_cuda.setChecked(self._saved_settings.prefer_cuda)
-        self._prefer_cuda.setToolTip(
-            "Saves GPU preference; re-select or re-activate the model in v0.6.0 to apply"
-        )
-        self._prefer_cuda.toggled.connect(self._update_prefer_cuda)
-        engine_layout.addWidget(self._prefer_cuda)
-        open_hub = QPushButton("Open Model Hub")
-        open_hub.setToolTip("Import, inspect license/compatibility, verify SHA-256, and activate models")
-        open_hub.clicked.connect(self._open_model_hub)
-        engine_layout.addWidget(open_hub)
-        configure_engine = QPushButton("Select face-swap model")
-        configure_engine.setToolTip("Directly select a separately licensed .onnx face-swap model")
+        swap_row = QHBoxLayout()
+        swap_row.setSpacing(6)
+        configure_engine = QPushButton("Browse...")
+        configure_engine.setToolTip("Select a compatible Face Swap .onnx model")
         configure_engine.clicked.connect(self._configure_engine)
-        engine_layout.addWidget(configure_engine)
-        self._enhance_state = QLabel("Enhancer: None (INTERNAL TESTING ONLY)")
+        self._clear_swap_btn = QPushButton("Clear")
+        self._clear_swap_btn.setEnabled(isinstance(self._engine, InsightFaceImageEngine))
+        self._clear_swap_btn.setToolTip("Set Face Swap Model to None")
+        self._clear_swap_btn.clicked.connect(self._clear_swap_engine)
+        swap_row.addWidget(configure_engine, 1)
+        swap_row.addWidget(self._clear_swap_btn)
+        engine_layout.addLayout(swap_row)
+
+        # --- Face Enhancement Model (independent, default None) ---
+        enh_title = QLabel("Face Enhancement Model (Optional)")
+        enh_title.setStyleSheet("color:#67d6ff; font-weight:700; margin-top:6px;")
+        engine_layout.addWidget(enh_title)
+        self._enhance_combo = QComboBox()
+        self._enhance_combo.setToolTip(
+            "Select GFPGAN/GPEN to enhance faces, or None to skip enhancement completely"
+        )
+        self._enhance_combo.currentIndexChanged.connect(self._on_enhance_combo_changed)
+        engine_layout.addWidget(self._enhance_combo)
+        self._enhance_state = QLabel(
+            f"Enhancer: {self._enhance_engine._model_path.name} (INTERNAL TESTING)"
+            if self._enhance_engine is not None
+            else "Enhancer: None (INTERNAL TESTING ONLY)"
+        )
         self._enhance_state.setObjectName("mediaMeta")
         self._enhance_state.setWordWrap(True)
         engine_layout.addWidget(self._enhance_state)
         enh_row = QHBoxLayout()
         enh_row.setSpacing(6)
-        configure_enhance = QPushButton("Select enhance model")
+        configure_enhance = QPushButton("Browse...")
         configure_enhance.setToolTip(
-            "Optional GFPGAN-1024 or GPEN-BFR-512/256 .onnx model (INTERNAL TESTING ONLY)"
+            "Select a compatible GFPGAN-1024 or GPEN-BFR-512/256 .onnx model (INTERNAL TESTING ONLY)"
         )
         configure_enhance.clicked.connect(self._configure_enhance_engine)
         self._clear_enhance_btn = QPushButton("Clear")
-        self._clear_enhance_btn.setEnabled(False)
-        self._clear_enhance_btn.setToolTip("Clear optional face-enhancement model")
+        self._clear_enhance_btn.setEnabled(self._enhance_engine is not None)
+        self._clear_enhance_btn.setToolTip("Set Face Enhancement Model to None")
         self._clear_enhance_btn.clicked.connect(self._clear_enhance_engine)
         enh_row.addWidget(configure_enhance, 1)
         enh_row.addWidget(self._clear_enhance_btn)
         engine_layout.addLayout(enh_row)
+
+        self._prefer_cuda = QCheckBox("Prefer CUDA")
+        self._prefer_cuda.setChecked(self._saved_settings.prefer_cuda)
+        self._prefer_cuda.setToolTip(
+            "Saves GPU preference; re-select or re-activate the model to apply"
+        )
+        self._prefer_cuda.toggled.connect(self._update_prefer_cuda)
+        engine_layout.addWidget(self._prefer_cuda)
+        open_hub = QPushButton("Open Model Hub")
+        open_hub.setToolTip("Discover, import, inspect license/compatibility, verify SHA-256, and activate models")
+        open_hub.clicked.connect(self._open_model_hub)
+        engine_layout.addWidget(open_hub)
         return group
+
+    def _refinement_group(self) -> QGroupBox:
+        group = QGroupBox("Face refinement & mouth mask")
+        layout = QVBoxLayout(group)
+        layout.setSpacing(5)
+
+        preset_row = QHBoxLayout()
+        preset_row.addWidget(QLabel("Preset"))
+        self._preset_combo = QComboBox()
+        self._preset_combo.addItems(["Custom", "Natural", "Balanced", "Detailed"])
+        self._preset_combo.currentTextChanged.connect(self._apply_refinement_preset)
+        preset_row.addWidget(self._preset_combo, 1)
+        reset_btn = QPushButton("Reset")
+        reset_btn.setToolTip("Reset all refinement sliders to neutral defaults")
+        reset_btn.clicked.connect(self._reset_refinement)
+        preset_row.addWidget(reset_btn)
+        layout.addLayout(preset_row)
+
+        def add_slider(label_text: str, default: int, tip: str) -> tuple[QSlider, QLabel]:
+            row = QHBoxLayout()
+            lbl = QLabel(label_text)
+            val_lbl = QLabel(f"{default}%")
+            val_lbl.setMinimumWidth(36)
+            val_lbl.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            slider = QSlider(Qt.Orientation.Horizontal)
+            slider.setRange(0, 100)
+            slider.setValue(default)
+            slider.setToolTip(tip)
+            slider.valueChanged.connect(lambda v, vl=val_lbl: vl.setText(f"{v}%"))
+            row.addWidget(lbl)
+            row.addWidget(slider, 1)
+            row.addWidget(val_lbl)
+            layout.addLayout(row)
+            return slider, val_lbl
+
+        self._blend_slider, _ = add_slider(
+            "Swap blend", 100, "Alpha blend between original (0%) and swapped face (100%)"
+        )
+        self._sharpness_slider, _ = add_slider(
+            "Sharpness", 0, "Controlled unsharp masking (0% = neutral, no sharpening)"
+        )
+        self._restore_strength_slider, _ = add_slider(
+            "Restore", 100, "Blend strength of Face Enhancement result (0–100%)"
+        )
+        self._denoise_slider, _ = add_slider(
+            "Denoise", 0, "Edge-preserving bilateral denoise (0% = off)"
+        )
+        self._color_match_slider, _ = add_slider(
+            "Color match", 0, "Conservative local lighting/color match inside swapped region"
+        )
+
+        self._preserve_mouth_chk = QCheckBox("Preserve original mouth (manual mask)")
+        self._preserve_mouth_chk.setToolTip(
+            "Keeps original mouth pixels using the mask you paint in Manual Mask Editor"
+        )
+        layout.addWidget(self._preserve_mouth_chk)
+
+        self._mask_state = QLabel("Mask: none (0.0%)")
+        self._mask_state.setObjectName("mediaMeta")
+        layout.addWidget(self._mask_state)
+
+        mask_row = QHBoxLayout()
+        mask_btn = QPushButton("Open Mask Editor")
+        mask_btn.setToolTip("Paint or erase a manual mouth mask (ADVANCED)")
+        mask_btn.clicked.connect(self._open_mask_editor)
+        self._clear_mask_btn = QPushButton("Clear")
+        self._clear_mask_btn.setEnabled(False)
+        self._clear_mask_btn.clicked.connect(self._clear_manual_mask)
+        mask_row.addWidget(mask_btn, 1)
+        mask_row.addWidget(self._clear_mask_btn)
+        layout.addLayout(mask_row)
+        return group
+
+    def _apply_refinement_preset(self, name: str) -> None:
+        preset = REFINEMENT_PRESETS.get(name.lower())
+        if not preset:
+            return
+        self._blend_slider.setValue(int(preset["swap_blend_strength"]))
+        self._sharpness_slider.setValue(int(preset["sharpness"]))
+        self._restore_strength_slider.setValue(int(preset["restore_strength"]))
+        self._denoise_slider.setValue(int(preset["denoise"]))
+        self._color_match_slider.setValue(int(preset["color_match_strength"]))
+
+    def _reset_refinement(self) -> None:
+        self._preset_combo.setCurrentText("Custom")
+        self._blend_slider.setValue(100)
+        self._sharpness_slider.setValue(0)
+        self._restore_strength_slider.setValue(100)
+        self._denoise_slider.setValue(0)
+        self._color_match_slider.setValue(0)
+        self._preserve_mouth_chk.setChecked(False)
+        self._set_status("Refinement controls reset to defaults")
+
+    def _current_refinement_settings(self) -> RefinementSettings:
+        return RefinementSettings(
+            swap_blend_strength=int(self._blend_slider.value()),
+            sharpness=int(self._sharpness_slider.value()),
+            restore_strength=int(self._restore_strength_slider.value()),
+            denoise=int(self._denoise_slider.value()),
+            color_match_strength=int(self._color_match_slider.value()),
+            preserve_original_mouth=self._preserve_mouth_chk.isChecked(),
+            mask_feather_px=self._mask_feather_px,
+            mask_invert=self._mask_inverted,
+            preset=self._preset_combo.currentText().lower(),
+        )
+
+    def _open_mask_editor(self) -> None:
+        if self._state.target_path is None or not self._state.target_path.is_file():
+            self._set_status("Select a target image before opening the Manual Mask Editor")
+            return
+        if self._state.target_path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+            self._set_status("Manual Mask Editor supports images only (PNG/JPG/WEBP)")
+            return
+        import cv2
+
+        img = cv2.imread(str(self._state.target_path), cv2.IMREAD_COLOR)
+        if img is None:
+            self._set_status("Target image could not be loaded for mask editing")
+            return
+        dlg = MaskEditorDialog(
+            img,
+            initial_mask=self._manual_mouth_mask,
+            feather_px=self._mask_feather_px,
+            inverted=self._mask_inverted,
+            parent=self,
+        )
+        if dlg.exec() == QDialog.DialogCode.Accepted:
+            self._manual_mouth_mask = dlg.result_mask
+            self._mask_feather_px = dlg.result_feather_px
+            self._mask_inverted = dlg.result_inverted
+            st = inspect_mask(self._manual_mouth_mask)
+            self._mask_state.setText(
+                f"Mask: {st.coverage_ratio * 100.0:.1f}% (feather {self._mask_feather_px}px)"
+            )
+            self._clear_mask_btn.setEnabled(not st.is_empty)
+            self._set_status("Manual mouth mask updated")
+
+    def _clear_manual_mask(self) -> None:
+        self._manual_mouth_mask = None
+        self._mask_state.setText("Mask: none (0.0%)")
+        self._clear_mask_btn.setEnabled(False)
+        self._preserve_mouth_chk.setChecked(False)
+        self._set_status("Manual mouth mask cleared")
+
+    def _render_comparison_preview(self) -> None:
+        if self._after_pixmap is None:
+            return
+        mode = self._compare_combo.currentText()
+        if mode == "Before" and self._before_pixmap is not None:
+            chosen = self._before_pixmap
+        elif mode == "Split" and self._before_pixmap is not None:
+            size = self._after_pixmap.size()
+            before_s = self._before_pixmap.scaled(size, Qt.AspectRatioMode.IgnoreAspectRatio)
+            composite = QPixmap(self._after_pixmap)
+            split_x = int(composite.width() * (self._compare_slider.value() / 100.0))
+            painter = QPainter(composite)
+            painter.drawPixmap(0, 0, before_s, 0, 0, split_x, composite.height())
+            painter.setPen(QColor("#43c0e8"))
+            painter.drawLine(split_x, 0, split_x, composite.height())
+            painter.end()
+            chosen = composite
+        else:
+            chosen = self._after_pixmap
+        self._live_preview.setPixmap(
+            chosen.scaled(
+                self._live_preview.size(),
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
 
     def _options_group(self) -> QGroupBox:
         group = QGroupBox("Processing options")
@@ -628,66 +885,207 @@ class MainWindow(QMainWindow):
             self._engine_issue_labels.append(issue_label)
             insert_index += 1
 
-    def _update_prefer_cuda(self, checked: bool) -> None:
-        current_settings, _warning = self._settings_store.load()
+    def _persist_settings(
+        self,
+        *,
+        model_path: object = ...,
+        enhance_model_path: object = ...,
+        prefer_cuda: bool | None = None,
+        output_dir: object = ...,
+    ) -> None:
+        current, _warning = self._settings_store.load()
         self._settings_store.save(
             UserSettings(
                 self._state.capture_profile,
-                model_path=current_settings.model_path,
-                prefer_cuda=checked,
+                model_path=current.model_path if model_path is ... else model_path,  # type: ignore[arg-type]
+                prefer_cuda=current.prefer_cuda if prefer_cuda is None else prefer_cuda,
+                enhance_model_path=(
+                    current.enhance_model_path
+                    if enhance_model_path is ...
+                    else enhance_model_path  # type: ignore[arg-type]
+                ),
+                output_dir=current.output_dir if output_dir is ... else output_dir,  # type: ignore[arg-type]
             )
         )
-        if isinstance(self._engine, InsightFaceImageEngine):
-            self._set_status("CUDA preference saved; re-select the model to apply")
 
-    def _configure_engine(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(
-            self,
-            "Select separately licensed face-swap model",
-            "",
-            "ONNX models (*.onnx)",
-        )
-        if not path:
+    def _refresh_model_selectors(self) -> None:
+        """Populate independent Swap and Enhancement selectors without changing active choice."""
+        registry = ModelRegistry.for_current_user()
+        managed_dir = registry.path.parent / "models"
+        swap_items: list[tuple[str, str]] = []
+        enh_items: list[tuple[str, str]] = []
+        try:
+            registry.load()
+            for manifest in registry.list_models():
+                if not manifest.enabled:
+                    continue
+                path = managed_dir / manifest.filename
+                if not path.is_file():
+                    ext = manifest.extra.get("external_path")
+                    path = Path(ext) if isinstance(ext, str) and ext.strip() else path
+                if not path.is_file():
+                    continue
+                if manifest.task is ModelTask.FACE_SWAP:
+                    swap_items.append((f"{manifest.display_name} ({manifest.license.status.value})", str(path)))
+                elif manifest.task in {ModelTask.FACE_ENHANCE, ModelTask.FACE_RESTORE}:
+                    enh_items.append((f"{manifest.display_name} ({manifest.license.status.value})", str(path)))
+        except Exception as error:
+            get_logger().warning("Could not refresh model selectors from registry: %s", error)
+
+        current_swap = str(self._engine._model_path) if isinstance(self._engine, InsightFaceImageEngine) else None
+        current_enh = str(self._enhance_engine._model_path) if self._enhance_engine is not None else None
+
+        self._suppress_selector_events = True
+        try:
+            self._swap_combo.clear()
+            self._swap_combo.addItem("None", None)
+            for label, path_str in swap_items:
+                self._swap_combo.addItem(label, path_str)
+            if current_swap is not None:
+                idx = self._swap_combo.findData(current_swap)
+                if idx >= 0:
+                    self._swap_combo.setCurrentIndex(idx)
+                else:
+                    self._swap_combo.addItem(Path(current_swap).stem, current_swap)
+                    self._swap_combo.setCurrentIndex(self._swap_combo.count() - 1)
+
+            self._enhance_combo.clear()
+            self._enhance_combo.addItem("None", None)
+            for label, path_str in enh_items:
+                self._enhance_combo.addItem(label, path_str)
+            if current_enh is not None:
+                idx = self._enhance_combo.findData(current_enh)
+                if idx >= 0:
+                    self._enhance_combo.setCurrentIndex(idx)
+                else:
+                    self._enhance_combo.addItem(Path(current_enh).stem, current_enh)
+                    self._enhance_combo.setCurrentIndex(self._enhance_combo.count() - 1)
+        finally:
+            self._suppress_selector_events = False
+
+    def _on_swap_combo_changed(self, index: int) -> None:
+        if self._suppress_selector_events or index < 0:
             return
-        candidate = InsightFaceImageEngine(Path(path), self._prefer_cuda.isChecked())
+        data = self._swap_combo.itemData(index)
+        if data is None:
+            self._clear_swap_engine()
+            return
+        self._apply_swap_model_path(Path(str(data)))
+
+    def _on_enhance_combo_changed(self, index: int) -> None:
+        if self._suppress_selector_events or index < 0:
+            return
+        data = self._enhance_combo.itemData(index)
+        if data is None:
+            self._clear_enhance_engine()
+            return
+        self._apply_enhance_model_path(Path(str(data)))
+
+    def _validate_model_task(self, path: Path, allowed_tasks: set[ModelTask]) -> tuple[bool, str]:
+        report = ModelValidator().validate(path)
+        if not report.format_valid or not report.metadata_valid:
+            return False, report.notes or "Invalid or corrupted ONNX model"
+        compat = ModelCompatibilityAnalyzer().analyze(report)
+        if compat.task not in allowed_tasks:
+            expected = ", ".join(sorted(t.value for t in allowed_tasks))
+            return (
+                False,
+                f"Incompatible model task '{compat.task.value}' (expected: {expected})",
+            )
+        return True, compat.notes
+
+    def _apply_swap_model_path(self, model_path: Path) -> None:
+        ok, detail = self._validate_model_task(model_path, {ModelTask.FACE_SWAP})
+        if not ok:
+            self._set_status(f"Face Swap model rejected: {detail}")
+            self._refresh_model_selectors()
+            return
+        candidate = InsightFaceImageEngine(model_path, self._prefer_cuda.isChecked())
         issues = candidate.validate()
         if issues:
             self._refresh_engine_issues(issues)
-            self._set_status("Engine rejected: " + "; ".join(issues))
+            self._set_status("Face Swap model rejected: " + "; ".join(issues))
+            self._refresh_model_selectors()
             return
         self._engine = candidate
-        self._engine_state.setText(candidate.descriptor.display_name)
+        self._engine_state.setText(f"{model_path.stem} (insightface-image-v1, INTERNAL TESTING)")
+        self._clear_swap_btn.setEnabled(True)
         self._refresh_engine_issues([])
-        self._settings_store.save(
-            UserSettings(
-                self._state.capture_profile,
-                model_path=path,
-                prefer_cuda=self._prefer_cuda.isChecked(),
-            )
-        )
-        self._set_status("Engine configured; model rights remain separate")
+        self._persist_settings(model_path=str(model_path))
+        self._refresh_model_selectors()
+        self._set_status(f"Face Swap model selected: {model_path.name}")
         self._refresh_readiness()
 
-    def _configure_enhance_engine(self) -> None:
+    def _clear_swap_engine(self) -> None:
+        self._engine = NoEngine()
+        self._engine_state.setText("None (Face Swap disabled)")
+        self._clear_swap_btn.setEnabled(False)
+        self._refresh_engine_issues([])
+        self._persist_settings(model_path=None)
+        self._suppress_selector_events = True
+        try:
+            self._swap_combo.setCurrentIndex(0)
+        finally:
+            self._suppress_selector_events = False
+        self._set_status("Face Swap model cleared (set to None)")
+        self._refresh_readiness()
+
+    def _apply_enhance_model_path(self, model_path: Path) -> None:
+        ok, detail = self._validate_model_task(
+            model_path, {ModelTask.FACE_ENHANCE, ModelTask.FACE_RESTORE}
+        )
+        if not ok:
+            self._set_status(f"Face Enhancement model rejected: {detail}")
+            self._refresh_model_selectors()
+            return
+        candidate = OnnxFaceRestoreEngine(model_path, self._prefer_cuda.isChecked())
+        issues = candidate.validate()
+        if issues:
+            self._set_status("Enhancer rejected: " + "; ".join(issues))
+            self._refresh_model_selectors()
+            return
+        if self._enhance_engine is not None:
+            self._enhance_engine.release()
+        self._enhance_engine = candidate
+        self._enhance_state.setText(
+            f"Enhancer: {model_path.stem} (onnx-face-restore-v1, INTERNAL TESTING)"
+        )
+        self._clear_enhance_btn.setEnabled(True)
+        self._persist_settings(enhance_model_path=str(model_path))
+        self._refresh_model_selectors()
+        self._set_status(
+            f"Face Enhancement model selected: {model_path.name} (INTERNAL TESTING ONLY)"
+        )
+        self._refresh_readiness()
+
+    def _update_prefer_cuda(self, checked: bool) -> None:
+        self._persist_settings(prefer_cuda=checked)
+        if isinstance(self._engine, InsightFaceImageEngine) or self._enhance_engine is not None:
+            self._set_status("CUDA preference saved; re-select models to apply")
+
+    def _configure_engine(self) -> None:
+        start_dir = str(DEFAULT_MODELS_DIR) if DEFAULT_MODELS_DIR.is_dir() else ""
         path, _ = QFileDialog.getOpenFileName(
             self,
-            "Select face-enhance/restore model (INTERNAL TESTING ONLY)",
-            "",
+            "Select Face Swap ONNX model",
+            start_dir,
             "ONNX models (*.onnx)",
         )
         if not path:
             return
-        candidate = OnnxFaceRestoreEngine(Path(path), self._prefer_cuda.isChecked())
-        issues = candidate.validate()
-        if issues:
-            self._set_status("Enhancer rejected: " + "; ".join(issues))
-            return
-        self._enhance_engine = candidate
-        self._enhance_state.setText(f"Enhancer: {Path(path).name} (INTERNAL TESTING)")
-        self._clear_enhance_btn.setEnabled(True)
-        self._set_status(
-            f"Face enhancer configured: {Path(path).name} (INTERNAL TESTING ONLY; non-commercial/unverified)"
+        self._apply_swap_model_path(Path(path))
+
+    def _configure_enhance_engine(self) -> None:
+        start_dir = str(DEFAULT_MODELS_DIR) if DEFAULT_MODELS_DIR.is_dir() else ""
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Select Face Enhancement ONNX model (INTERNAL TESTING ONLY)",
+            start_dir,
+            "ONNX models (*.onnx)",
         )
+        if not path:
+            return
+        self._apply_enhance_model_path(Path(path))
 
     def _clear_enhance_engine(self) -> None:
         if self._enhance_engine is not None:
@@ -695,7 +1093,14 @@ class MainWindow(QMainWindow):
         self._enhance_engine = None
         self._enhance_state.setText("Enhancer: None (INTERNAL TESTING ONLY)")
         self._clear_enhance_btn.setEnabled(False)
-        self._set_status("Optional face enhancer cleared")
+        self._persist_settings(enhance_model_path=None)
+        self._suppress_selector_events = True
+        try:
+            self._enhance_combo.setCurrentIndex(0)
+        finally:
+            self._suppress_selector_events = False
+        self._set_status("Face Enhancement model cleared (set to None)")
+        self._refresh_readiness()
 
     def _open_model_hub(self) -> None:
         registry = ModelRegistry.for_current_user()
@@ -710,7 +1115,18 @@ class MainWindow(QMainWindow):
         dialog.setWindowTitle("Vision-Studio — Model Hub")
         dialog.setMinimumSize(780, 480)
         layout = QVBoxLayout(dialog)
-        hub = ModelHubWidget(registry, managed_dir, runtime=runtime, parent=dialog)
+        extra_dirs = tuple(
+            folder
+            for folder in (DEFAULT_MODELS_DIR, DEEP_LIVE_CAM_MODELS_DIR)
+            if folder.is_dir()
+        )
+        hub = ModelHubWidget(
+            registry,
+            managed_dir,
+            runtime=runtime,
+            extra_model_dirs=extra_dirs,
+            parent=dialog,
+        )
         hub.model_activated.connect(
             lambda manifest, model_path: self._activate_registered_model(
                 manifest, model_path, runtime
@@ -718,6 +1134,7 @@ class MainWindow(QMainWindow):
         )
         layout.addWidget(hub)
         dialog.exec()
+        self._refresh_model_selectors()
 
     def _activate_registered_model(self, manifest, model_path: Path, runtime: ModelRuntime) -> None:
         try:
@@ -732,32 +1149,67 @@ class MainWindow(QMainWindow):
             self._refresh_engine_issues(issues)
             self._set_status("Engine rejected: " + "; ".join(issues))
             return
-        self._engine = activation.engine
-        self._engine_state.setText(f"{manifest.display_name} ({activation.adapter_id})")
-        self._refresh_engine_issues([])
-        self._settings_store.save(
-            UserSettings(
-                self._state.capture_profile,
-                model_path=str(model_path),
-                prefer_cuda=self._prefer_cuda.isChecked(),
+        if isinstance(activation.engine, OnnxFaceRestoreEngine):
+            if self._enhance_engine is not None:
+                self._enhance_engine.release()
+            self._enhance_engine = activation.engine
+            self._enhance_state.setText(
+                f"Enhancer: {manifest.display_name} ({activation.adapter_id}, INTERNAL TESTING)"
             )
-        )
-        msg = f"Model activated: {manifest.display_name}"
+            self._clear_enhance_btn.setEnabled(True)
+            self._persist_settings(enhance_model_path=str(model_path))
+            msg = f"Face Enhancement model activated: {manifest.display_name}"
+        else:
+            self._engine = activation.engine
+            self._engine_state.setText(f"{manifest.display_name} ({activation.adapter_id})")
+            self._clear_swap_btn.setEnabled(True)
+            self._refresh_engine_issues([])
+            self._persist_settings(model_path=str(model_path))
+            msg = f"Face Swap model activated: {manifest.display_name}"
         if activation.fallback_warning:
             msg = f"{msg} — {activation.fallback_warning}"
+        self._refresh_model_selectors()
         self._set_status(msg)
         self._refresh_readiness()
 
+    @staticmethod
+    def _suggest_unique_output(target: Path, is_video: bool) -> Path:
+        ext = ".mp4" if is_video else ".png"
+        base = target.with_name(f"{target.stem}-vision{ext}")
+        if not base.exists():
+            return base
+        counter = 2
+        while True:
+            candidate = target.with_name(f"{target.stem}-vision-{counter}{ext}")
+            if not candidate.exists():
+                return candidate
+            counter += 1
+
+    def _current_mode(self) -> ProcessingMode:
+        return resolve_processing_mode(self._engine, self._enhance_engine)
+
     def _process_media(self) -> None:
-        if not self._state.file_processing_ready:
-            self._set_status("Select valid source and target files")
+        mode = self._current_mode()
+        if mode is ProcessingMode.NONE:
+            self._set_status("No processing model selected; choose a Face Swap or Face Enhancement model")
             return
+        if self._state.target_path is None or not self._state.target_path.is_file():
+            self._set_status("Select a valid target media file")
+            return
+        if mode in {ProcessingMode.SWAP_ONLY, ProcessingMode.SWAP_THEN_ENHANCE} and (
+            self._state.source_path is None or not self._state.source_path.is_file()
+        ):
+            self._set_status("Select a valid source identity image for Face Swap")
+            return
+
         is_video = self._state.target_path.suffix.lower() in {".mp4", ".mkv", ".mov", ".avi"}
-        suggested = self._state.target_path.with_name(
-            f"{self._state.target_path.stem}-vision.mp4"
-            if is_video
-            else f"{self._state.target_path.stem}-vision.png"
-        )
+        if is_video and mode in {ProcessingMode.ENHANCE_ONLY, ProcessingMode.SWAP_THEN_ENHANCE}:
+            self._set_status(
+                "Video Face Enhancement is not enabled in v0.6.0 (set Enhancement to None for video swap)"
+            )
+            return
+
+        suggested = self._suggest_unique_output(self._state.target_path, is_video)
         output, _ = QFileDialog.getSaveFileName(
             self,
             "Save processed media",
@@ -766,8 +1218,13 @@ class MainWindow(QMainWindow):
         )
         if not output:
             return
+        source_for_req = (
+            self._state.source_path
+            if self._state.source_path is not None
+            else self._state.target_path
+        )
         request = ProcessingRequest(
-            source=self._state.source_path,
+            source=source_for_req,
             target=self._state.target_path,
             output=Path(output),
             references=dict(self._state.reference_paths),
@@ -775,26 +1232,57 @@ class MainWindow(QMainWindow):
             many_faces=self._many_faces.isChecked(),
             keep_audio=self._keep_audio.isChecked(),
         )
-        active_engine: ProcessingEngine = self._engine
-        if (
-            not is_video
-            and self._enhance_engine is not None
-            and not isinstance(self._engine, OnnxFaceRestoreEngine)
-        ):
-            active_engine = ChainedEnhanceEngine(self._engine, self._enhance_engine)
+        if mode is ProcessingMode.SWAP_ONLY and is_video:
+            active_engine: ProcessingEngine = self._engine
+            stage_text = "Processing video Face Swap..."
+        else:
+            refinement = self._current_refinement_settings()
+            if refinement.preserve_original_mouth and (
+                self._manual_mouth_mask is None or inspect_mask(self._manual_mouth_mask).is_empty
+            ):
+                self._set_status(
+                    "Preserve Original Mouth requires a non-empty manual mask (open Mask Editor first)"
+                )
+                return
+            active_engine = RefinedProcessingEngine(
+                self._engine if mode in {ProcessingMode.SWAP_ONLY, ProcessingMode.SWAP_THEN_ENHANCE} else None,
+                self._enhance_engine if mode in {ProcessingMode.ENHANCE_ONLY, ProcessingMode.SWAP_THEN_ENHANCE} else None,
+                refinement,
+                manual_mouth_mask=self._manual_mouth_mask,
+            )
+            if mode is ProcessingMode.SWAP_ONLY:
+                stage_text = "Processing Face Swap + Refinement..."
+            elif mode is ProcessingMode.ENHANCE_ONLY:
+                stage_text = "Processing Face Enhancement + Refinement..."
+            else:
+                stage_text = "Processing Face Swap → Face Enhancement + Refinement..."
+
+        if not is_video and self._state.target_path.is_file():
+            before_pm = QPixmap(str(self._state.target_path))
+            self._before_pixmap = before_pm if not before_pm.isNull() else None
+
         self._processing_job = ProcessingJob(active_engine, request)
         self._processing_job.succeeded.connect(self._processing_succeeded)
         self._processing_job.failed.connect(self._processing_failed)
         self._processing_job.finished.connect(self._processing_finished)
         self._process.setEnabled(False)
+        self._swap_combo.setEnabled(False)
+        self._enhance_combo.setEnabled(False)
         self._progress.setVisible(True)
         self._state_pill.setText("Processing")
-        self._set_status("Processing video..." if is_video else "Processing image...")
+        self._set_status(stage_text)
         self._processing_job.start()
 
     def _processing_succeeded(self, output: str) -> None:
         self._last_output_path = Path(output)
         self._open_output_btn.setEnabled(self._last_output_path.parent.is_dir())
+        if self._last_output_path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}:
+            pixmap = QPixmap(output)
+            if not pixmap.isNull():
+                self._after_pixmap = pixmap
+                self._compare_combo.setEnabled(True)
+                self._compare_slider.setEnabled(True)
+                self._render_comparison_preview()
         self._state_pill.setText("Completed")
         self._set_status(f"Media saved: {output}")
 
@@ -806,6 +1294,8 @@ class MainWindow(QMainWindow):
         if self._processing_job is not None:
             self._processing_job.deleteLater()
         self._processing_job = None
+        self._swap_combo.setEnabled(True)
+        self._enhance_combo.setEnabled(True)
         self._progress.setVisible(False)
         self._refresh_readiness()
 
@@ -860,28 +1350,56 @@ class MainWindow(QMainWindow):
             self._detector.setCurrentText(detector)
 
     def _refresh_readiness(self) -> None:
-        engine_ready = not self._engine.validate()
+        mode = self._current_mode()
+        swap_ready = isinstance(self._engine, InsightFaceImageEngine) and not self._engine.validate()
+        enh_ready = self._enhance_engine is not None and not self._enhance_engine.validate()
         supported_target = bool(
             self._state.target_path
+            and self._state.target_path.is_file()
             and self._state.target_path.suffix.lower()
             in {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".mkv", ".mov", ".avi"}
         )
-        ready = (
-            self._state.file_processing_ready
-            and supported_target
-            and engine_ready
-            and self._processing_job is None
+        has_source = bool(self._state.source_path and self._state.source_path.is_file())
+        is_video = bool(
+            self._state.target_path
+            and self._state.target_path.suffix.lower() in {".mp4", ".mkv", ".mov", ".avi"}
         )
-        self._process.setEnabled(ready)
+
+        if mode is ProcessingMode.NONE:
+            self._mode_label.setText("Mode: None — No processing model selected")
+            ready = False
+        elif mode is ProcessingMode.SWAP_ONLY:
+            name = Path(self._engine._model_path).stem if isinstance(self._engine, InsightFaceImageEngine) else "swap"
+            self._mode_label.setText(f"Mode: Face Swap only — {name}")
+            ready = swap_ready and supported_target and has_source
+        elif mode is ProcessingMode.ENHANCE_ONLY:
+            assert self._enhance_engine is not None
+            self._mode_label.setText(
+                f"Mode: Face Enhancement only — {self._enhance_engine._model_path.stem}"
+            )
+            ready = enh_ready and supported_target and not is_video
+        else:
+            assert self._enhance_engine is not None
+            name = Path(self._engine._model_path).stem if isinstance(self._engine, InsightFaceImageEngine) else "swap"
+            self._mode_label.setText(
+                f"Mode: Face Swap → Face Enhancement — {name} → {self._enhance_engine._model_path.stem}"
+            )
+            ready = swap_ready and enh_ready and supported_target and has_source and not is_video
+
+        self._process.setEnabled(ready and self._processing_job is None)
         live_ready = bool(
             self._camera_session is None
-            and self._state.source_path
-            and engine_ready
+            and has_source
+            and swap_ready
             and isinstance(self._engine, InsightFaceImageEngine)
         )
         self._processed_live.setEnabled(live_ready)
         if self._processing_job is None:
-            if not engine_ready:
+            if mode is ProcessingMode.NONE or (
+                (mode is ProcessingMode.SWAP_ONLY and not swap_ready)
+                or (mode is ProcessingMode.ENHANCE_ONLY and not enh_ready)
+                or (mode is ProcessingMode.SWAP_THEN_ENHANCE and not (swap_ready and enh_ready))
+            ):
                 self._state_pill.setText("No Model")
             elif ready:
                 self._state_pill.setText("Ready")

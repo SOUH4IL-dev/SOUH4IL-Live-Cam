@@ -62,6 +62,29 @@ class PhaseF8UITests(unittest.TestCase):
             self.assertIn("simulated error", win._status.text())
             self.assertTrue(win.close())
 
+    def test_enhance_model_clear_and_output_folder_state(self) -> None:
+        from souh4il_vision_studio.restore_engine import OnnxFaceRestoreEngine
+
+        with tempfile.TemporaryDirectory() as d:
+            win = MainWindow(_StubCatalog(), NoEngine(), SettingsStore(Path(d) / "s.json"))
+            self.assertFalse(win._clear_enhance_btn.isEnabled())
+            self.assertIn("None", win._enhance_state.text())
+
+            win._enhance_engine = OnnxFaceRestoreEngine(Path(d) / "gfpgan-1024.onnx", prefer_cuda=False)
+            win._enhance_state.setText("Enhancer: gfpgan-1024.onnx (INTERNAL TESTING)")
+            win._clear_enhance_btn.setEnabled(True)
+            win._clear_enhance_engine()
+            self.assertIsNone(win._enhance_engine)
+            self.assertFalse(win._clear_enhance_btn.isEnabled())
+            self.assertIn("None", win._enhance_state.text())
+
+            out_file = Path(d) / "result.png"
+            out_file.write_bytes(b"ok")
+            win._processing_succeeded(str(out_file))
+            self.assertEqual(win._state_pill.text(), "Completed")
+            self.assertTrue(win._open_output_btn.isEnabled())
+            self.assertTrue(win.close())
+
 
 if __name__ == "__main__":
     unittest.main()

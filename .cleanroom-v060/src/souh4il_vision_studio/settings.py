@@ -18,6 +18,8 @@ class UserSettings:
     capture_profile: CaptureProfile = CaptureProfile()
     model_path: str | None = None
     prefer_cuda: bool = True
+    enhance_model_path: str | None = None
+    output_dir: str | None = None
 
 
 class SettingsStore:
@@ -47,6 +49,12 @@ class SettingsStore:
             model_path = engine.get("model_path")
             if model_path is not None and not isinstance(model_path, str):
                 return UserSettings(), "Settings were invalid; safe defaults restored"
+            enhance_model_path = engine.get("enhance_model_path")
+            if enhance_model_path is not None and not isinstance(enhance_model_path, str):
+                return UserSettings(), "Settings were invalid; safe defaults restored"
+            output_dir = engine.get("output_dir")
+            if output_dir is not None and not isinstance(output_dir, str):
+                return UserSettings(), "Settings were invalid; safe defaults restored"
             settings = UserSettings(
                 CaptureProfile(
                     width=int(capture["width"]),
@@ -55,6 +63,8 @@ class SettingsStore:
                 ),
                 model_path=model_path or None,
                 prefer_cuda=bool(engine.get("prefer_cuda", True)),
+                enhance_model_path=enhance_model_path or None,
+                output_dir=output_dir or None,
             )
             return settings, None
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
@@ -72,6 +82,8 @@ class SettingsStore:
             "engine": {
                 "model_path": settings.model_path,
                 "prefer_cuda": settings.prefer_cuda,
+                "enhance_model_path": settings.enhance_model_path,
+                "output_dir": settings.output_dir,
             },
         }
         temporary: Path | None = None

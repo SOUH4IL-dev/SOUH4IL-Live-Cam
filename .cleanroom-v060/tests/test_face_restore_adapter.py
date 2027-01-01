@@ -150,8 +150,16 @@ class FaceRestoreAdapterTests(unittest.TestCase):
             def validate(self) -> list[str]:
                 return []
 
-            def restore_array(self, bgr_image, *, preserve_native_size: bool = False):
-                return np.clip(bgr_image.astype(np.int16) + 20, 0, 255).astype(np.uint8)
+            def restore_faces(
+                self,
+                bgr_image,
+                *,
+                detector_size: int = 640,
+                many_faces: bool = True,
+                blend_strength: float = 1.0,
+                detector=None,
+            ):
+                return np.clip(bgr_image.astype(np.int16) + 20, 0, 255).astype(np.uint8), 1
 
         with tempfile.TemporaryDirectory() as d:
             out = Path(d) / "out.png"
@@ -167,6 +175,30 @@ class FaceRestoreAdapterTests(unittest.TestCase):
             final = cv2.imread(str(out), cv2.IMREAD_COLOR)
             self.assertIsNotNone(final)
             self.assertEqual(int(final[0, 0, 0]), 120)
+
+    def test_restore_faces_handles_no_face_and_feathered_mask(self) -> None:
+        from souh4il_vision_studio.restore_engine import build_feathered_mask
+
+        mask = build_feathered_mask(256)
+        self.assertEqual(mask.shape, (256, 256))
+        self.assertEqual(float(mask[0, 0]), 0.0)
+        self.assertEqual(float(mask[-1, -1]), 0.0)
+        self.assertGreater(float(mask[128, 128]), 0.99)
+
+        class _NoFaceDetector:
+            def get(self, _img):
+                return []
+
+        class _NoLoadEngine(OnnxFaceRestoreEngine):
+            def load(self) -> None:
+                pass
+
+        eng = _NoLoadEngine(Path("dummy.onnx"), prefer_cuda=False)
+        img = np.full((128, 160, 3), 77, dtype=np.uint8)
+        out, count = eng.restore_faces(img, detector=_NoFaceDetector())
+        self.assertEqual(count, 0)
+        self.assertEqual(out.shape, img.shape)
+        self.assertTrue(np.array_equal(out, img))
 
 
 if __name__ == "__main__":

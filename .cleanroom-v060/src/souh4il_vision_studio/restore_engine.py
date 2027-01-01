@@ -17,11 +17,65 @@ from typing import Any
 from .engine import EngineDescriptor, ProcessingEngine, ProcessingRequest
 from .runtime import bootstrap_native_runtime
 
+from enum import Enum
+
 SUPPORTED_RESTORE_SIGNATURES: tuple[tuple[int, int], ...] = (
     (512, 1024),  # gfpgan-1024
     (512, 512),   # GPEN-BFR-512
     (256, 256),   # GPEN-BFR-256
 )
+
+
+class ProcessingMode(str, Enum):
+    NONE = "none"
+    SWAP_ONLY = "swap_only"
+    ENHANCE_ONLY = "enhance_only"
+    SWAP_THEN_ENHANCE = "swap_then_enhance"
+
+
+def resolve_processing_mode(
+    swap_engine: ProcessingEngine | None,
+    enhance_engine: ProcessingEngine | None,
+) -> ProcessingMode:
+    """Resolve the explicit, independent processing mode without silent fallbacks."""
+    has_swap = swap_engine is not None and swap_engine.descriptor.identifier != "none"
+    has_enhance = enhance_engine is not None and enhance_engine.descriptor.identifier != "none"
+    if has_swap and has_enhance:
+        return ProcessingMode.SWAP_THEN_ENHANCE
+    if has_swap:
+        return ProcessingMode.SWAP_ONLY
+    if has_enhance:
+        return ProcessingMode.ENHANCE_ONLY
+    return ProcessingMode.NONE
+
+
+def _largest_face(faces: list[Any]) -> Any:
+    return max(
+        faces,
+        key=lambda face: float(
+            (face.bbox[2] - face.bbox[0]) * (face.bbox[3] - face.bbox[1])
+        ),
+    )
+
+
+def build_feathered_mask(size: int, border_ratio: float = 0.08) -> Any:
+    """Create a smooth [0, 1] float32 mask in aligned face space to avoid crop seams."""
+    import cv2
+    import numpy as np
+
+    mask = np.zeros((size, size), dtype=np.float32)
+    border = max(4, int(round(size * border_ratio)))
+    mask[border : size - border, border : size - border] = 1.0
+    ksize = max(11, int(round(size * 0.14)))
+    if ksize % 2 == 0:
+        ksize += 1
+    mask = cv2.GaussianBlur(mask, (ksize, ksize), sigmaX=ksize * 0.35, sigmaY=ksize * 0.35)
+    # Force exact zero along outer border so affine warp never draws a hard edge
+    mask[:2, :] = 0.0
+    mask[-2:, :] = 0.0
+    mask[:, :2] = 0.0
+    mask[:, -2:] = 0.0
+    return mask
 
 
 class OnnxFaceRestoreEngine:
@@ -31,6 +85,8 @@ class OnnxFaceRestoreEngine:
         self._model_path = Path(model_path)
         self._prefer_cuda = prefer_cuda
         self._session: Any = None
+        self._detector: Any = None
+        self._detector_size: int = 0
         self._input_name: str = ""
         self._output_name: str = ""
         self._input_size: int = 0
@@ -134,6 +190,28 @@ class OnnxFaceRestoreEngine:
         self._output_size = out_size
         self._providers = active
 
+    def _get_detector(self, detector_size: int) -> Any:
+        if self._detector is not None and self._detector_size == detector_size:
+            return self._detector
+        bootstrap_native_runtime()
+        import insightface
+        import onnxruntime as ort
+
+        available = ort.get_available_providers()
+        requested = (
+            ["CUDAExecutionProvider", "CPUExecutionProvider"]
+            if self._prefer_cuda and "CUDAExecutionProvider" in available
+            else ["CPUExecutionProvider"]
+        )
+        analysis = insightface.app.FaceAnalysis(name="buffalo_l", providers=requested)
+        analysis.prepare(
+            ctx_id=0 if "CUDAExecutionProvider" in requested else -1,
+            det_size=(detector_size, detector_size),
+        )
+        self._detector = analysis
+        self._detector_size = detector_size
+        return analysis
+
     @staticmethod
     def preprocess_bgr(bgr_image: Any, input_size: int) -> Any:
         """Convert BGR uint8 HxWx3 image to normalized RGB float32 [1,3,S,S] in [-1, 1]."""
@@ -172,7 +250,7 @@ class OnnxFaceRestoreEngine:
         return bgr
 
     def restore_array(self, bgr_image: Any, *, preserve_native_size: bool = False) -> Any:
-        """Run restoration/enhancement on a single BGR uint8 image array."""
+        """Run restoration/enhancement on a single aligned BGR uint8 crop/image array."""
         import numpy as np
 
         self.load()
@@ -183,6 +261,81 @@ class OnnxFaceRestoreEngine:
         outputs = self._session.run([self._output_name], {self._input_name: blob})
         target_size = None if preserve_native_size else (orig_w, orig_h)
         return self.postprocess_to_bgr(outputs[0], target_size=target_size)
+
+    def restore_faces(
+        self,
+        bgr_image: Any,
+        *,
+        detector_size: int = 640,
+        many_faces: bool = True,
+        blend_strength: float = 1.0,
+        detector: Any = None,
+    ) -> tuple[Any, int]:
+        """Detect, align, restore, and softly paste back faces preserving image size.
+
+        Returns `(result_bgr, faces_restored_count)`.
+        """
+        import cv2
+        import numpy as np
+        from insightface.utils.face_align import norm_crop2
+
+        self.load()
+        if not isinstance(bgr_image, np.ndarray) or bgr_image.ndim != 3 or bgr_image.shape[2] != 3:
+            raise ValueError("Expected a 3-channel BGR image array (H, W, 3)")
+        if bgr_image.size == 0:
+            raise ValueError("Input image is empty")
+        strength = float(np.clip(blend_strength, 0.0, 1.0))
+        if strength == 0.0:
+            return bgr_image.copy(), 0
+
+        analysis = detector if detector is not None else self._get_detector(detector_size)
+        faces = analysis.get(bgr_image)
+        if not faces:
+            return bgr_image.copy(), 0
+
+        selected = list(faces) if many_faces else [_largest_face(list(faces))]
+        h, w = bgr_image.shape[:2]
+        out = bgr_image.astype(np.float32)
+        aligned_size = self._input_size
+        base_mask = build_feathered_mask(aligned_size) * strength
+        restored_count = 0
+
+        for face in selected:
+            kps = getattr(face, "kps", None)
+            if kps is None or np.asarray(kps).shape != (5, 2):
+                continue
+            aligned_crop, matrix = norm_crop2(
+                bgr_image, np.asarray(kps, dtype=np.float32), image_size=aligned_size
+            )
+            restored_crop = self.restore_array(aligned_crop, preserve_native_size=True)
+            if (restored_crop.shape[1], restored_crop.shape[0]) != (aligned_size, aligned_size):
+                restored_crop = cv2.resize(
+                    restored_crop,
+                    (aligned_size, aligned_size),
+                    interpolation=cv2.INTER_AREA,
+                )
+            inv_matrix = cv2.invertAffineTransform(matrix)
+            warped_face = cv2.warpAffine(
+                restored_crop.astype(np.float32),
+                inv_matrix,
+                (w, h),
+                flags=cv2.INTER_LINEAR,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=(0.0, 0.0, 0.0),
+            )
+            warped_mask = cv2.warpAffine(
+                base_mask,
+                inv_matrix,
+                (w, h),
+                flags=cv2.INTER_LINEAR,
+                borderMode=cv2.BORDER_CONSTANT,
+                borderValue=0.0,
+            )
+            alpha = np.clip(warped_mask, 0.0, 1.0)[..., None]
+            out = alpha * warped_face + (1.0 - alpha) * out
+            restored_count += 1
+
+        return np.clip(np.round(out), 0, 255).astype(np.uint8), restored_count
 
     def process(self, request: ProcessingRequest) -> None:
         """Standalone image enhancement writing atomically to request.output."""
@@ -195,7 +348,11 @@ class OnnxFaceRestoreEngine:
         target = cv2.imread(str(request.target), cv2.IMREAD_COLOR)
         if target is None:
             raise ValueError(f"Unreadable target image: {request.target}")
-        result = self.restore_array(target, preserve_native_size=False)
+        result, _count = self.restore_faces(
+            target,
+            detector_size=request.detector_size,
+            many_faces=request.many_faces,
+        )
 
         request.output.parent.mkdir(parents=True, exist_ok=True)
         temporary = request.output.with_name(f"{request.output.stem}.tmp{request.output.suffix}")
@@ -208,13 +365,15 @@ class OnnxFaceRestoreEngine:
             raise
 
     def release(self) -> None:
-        """Release the underlying ONNX Runtime session reference."""
+        """Release underlying ONNX Runtime session and detector references."""
         self._session = None
+        self._detector = None
+        self._detector_size = 0
         self._providers = []
 
 
 class ChainedEnhanceEngine:
-    """Runs a primary swap engine and optionally applies a FaceRestore post-pass."""
+    """Runs a primary swap engine and optionally applies aligned FaceRestore post-pass."""
 
     def __init__(self, primary: ProcessingEngine, enhancer: OnnxFaceRestoreEngine) -> None:
         self._primary = primary
@@ -235,13 +394,18 @@ class ChainedEnhanceEngine:
 
         if request.target.suffix.lower() in {".mp4", ".mkv", ".mov", ".avi"}:
             raise NotImplementedError(
-                "Chained video swap+enhance is not enabled in internal testing mode"
+                "Chained video swap+enhance is disabled in Phase F9 internal testing "
+                "(requires dedicated per-frame worker/progress budget)"
             )
         self._primary.process(request)
         swapped = cv2.imread(str(request.output), cv2.IMREAD_COLOR)
         if swapped is None:
             raise RuntimeError(f"Failed to read intermediate output for enhancement: {request.output}")
-        enhanced = self._enhancer.restore_array(swapped, preserve_native_size=False)
+        enhanced, _count = self._enhancer.restore_faces(
+            swapped,
+            detector_size=request.detector_size,
+            many_faces=request.many_faces,
+        )
         temporary = request.output.with_name(f"{request.output.stem}.enh.tmp{request.output.suffix}")
         try:
             if not cv2.imwrite(str(temporary), enhanced):

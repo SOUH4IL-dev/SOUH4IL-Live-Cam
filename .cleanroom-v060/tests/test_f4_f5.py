@@ -160,6 +160,40 @@ class PhaseF4F5Tests(unittest.TestCase):
             self.assertEqual(captured, ["swap-good"])
             hub.close()
 
+    def test_model_hub_auto_discovers_external_local_models(self) -> None:
+        from test_model_importer import _write_synthetic_onnx
+
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            ext_dir = root / "live_cam_models"
+            ext_dir.mkdir()
+            _write_synthetic_onnx(
+                ext_dir / "inswapper_128.onnx",
+                [("target", [1, 3, 128, 128]), ("source", [1, 512])],
+                [("output", [1, 3, 128, 128])],
+            )
+            _write_synthetic_onnx(
+                ext_dir / "gfpgan-1024.onnx",
+                [("input", [1, 3, 512, 512])],
+                [("output", [1, 3, 1024, 1024])],
+            )
+            reg = ModelRegistry(root / "reg.json")
+            hub = ModelHubWidget(reg, root / "managed", extra_model_dirs=(ext_dir,))
+            self.assertEqual(hub._table.rowCount(), 2)
+            # Sorted: gfpgan-1024 (row 0), inswapper_128 (row 1)
+            self.assertEqual(hub._table.item(0, 4).text(), "UNKNOWN")
+            self.assertEqual(hub._table.item(0, 5).text(), "onnx-face-restore-v1")
+            self.assertEqual(hub._table.item(1, 4).text(), "NON_COMMERCIAL")
+            self.assertEqual(hub._table.item(1, 5).text(), "insightface-image-v1")
+
+            captured: list[tuple[str, Path]] = []
+            hub.model_activated.connect(lambda m, p: captured.append((m.model_id, p)))
+            hub._table.selectRow(0)
+            hub._activate_selected()
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(captured[0][1].resolve(), (ext_dir / "gfpgan-1024.onnx").resolve())
+            hub.close()
+
 
 if __name__ == "__main__":
     unittest.main()
